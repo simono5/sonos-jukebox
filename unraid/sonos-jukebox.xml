@@ -1,0 +1,26 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>sonos-jukebox</Name>
+  <Repository>ghcr.io/simono5/sonos-jukebox:latest</Repository>
+  <Registry>https://github.com/simono5/sonos-jukebox/pkgs/container/sonos-jukebox</Registry>
+  <Network>host</Network>
+  <MyIP/>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/simono5/sonos-jukebox/issues</Support>
+  <Project>https://github.com/simono5/sonos-jukebox</Project>
+  <Overview>A party jukebox for Sonos and Spotify. Guests scan a QR code and add songs from their phone browser - no app or Spotify account needed. Songs go straight into your Sonos queue, guests vote songs up, and a TV party screen shows what's playing. Includes a party lock that stops guests taking over your speakers.&#xD;
+&#xD;
+Needs Spotify Premium and your own (free) Spotify developer app - the admin page walks you through it. Uses host networking so it can find your Sonos speakers.&#xD;
+&#xD;
+After installing, open the WebUI and go to /admin to set a PIN and connect Spotify.</Overview>
+  <Category>MediaApp:Music MediaServer:Music</Category>
+  <WebUI>http://[IP]:[PORT:8185]/admin</WebUI>
+  <Icon>https://raw.githubusercontent.com/simono5/sonos-jukebox/main/static/icon-180.png</Icon>
+  <ExtraParams>--restart unless-stopped</ExtraParams>
+  <PostArgs/>
+  <Requires>Spotify Premium. Sonos speakers on the same network as the server.</Requires>
+  <Config Name="Web port" Target="PORT" Default="8185" Mode="" Description="Port the jukebox web page uses. Change it if 8185 is already taken on your server." Type="Variable" Display="always" Required="true" Mask="false">8185</Config>
+  <Config Name="App data" Target="/data" Default="/mnt/user/appdata/sonos-jukebox" Mode="rw" Description="Where settings, the Spotify login and who-added-what are kept." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/sonos-jukebox</Config>
+  <Config Name="Music market" Target="MARKET" Default="GB" Mode="" Description="Two-letter country code for Spotify search results, e.g. GB, US, IE, DE." Type="Variable" Display="advanced" Required="false" Mask="false">GB</Config>
+</Container>

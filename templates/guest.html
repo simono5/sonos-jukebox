@@ -1,0 +1,222 @@
+<!doctype html><html lang=en><head><meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name=theme-color content="#0d0f14"><meta name=apple-mobile-web-app-capable content=yes>
+<meta name=apple-mobile-web-app-status-bar-style content=black-translucent>
+<link rel=manifest href="/manifest.webmanifest"><link rel=icon href="/static/icon.svg"><link rel=apple-touch-icon href="/static/icon-180.png"><meta name=apple-mobile-web-app-title content=Jukebox>
+<title>Jukebox</title><link rel=stylesheet href="/static/style.css?v=3"></head><body>
+<div class=wrap>
+  <div class=top>
+    <div><h1>🎵 Jukebox</h1><p class=sub id=subtitle style="margin:0">{% if playlist_name %}Adding to <b>{{ playlist_name }}</b>{% endif %}</p></div>
+    {% if not needs_pin and ready %}<div class=hello id=hello></div>{% endif %}
+  </div>
+
+{% if needs_pin %}
+  <form method=post action="/guest-pin" class="card pad" style="margin-top:16px">
+    <label>Enter the party PIN to add songs</label>
+    <div class=row><input name=pin inputmode=numeric autofocus><button>Go</button></div>
+  </form>
+{% elif not ready %}
+  <div class="card pad" style="margin-top:16px">The jukebox isn't set up yet. Check back soon.</div>
+{% else %}
+  <div class="card pad" id=getapp style="display:none;margin-top:12px"><div class=row style="justify-content:space-between"><div><b>📲 Get the Jukebox app</b><br><small>One tap from your home screen next time.</small></div><div class=actions><button class=small onclick="showInstall()">How?</button><button class="ghost small" onclick="hideApp()">✕</button></div></div></div>
+  <div id=np></div>
+  {% if is_admin %}<div id=adminbar class="card pad" style="display:none">
+    <div class=row style="justify-content:space-between;margin-bottom:8px"><small>🔐 Admin controls</small><a onclick="$('#amore').style.display=$('#amore').style.display?'':'none'" style="cursor:pointer"><small>More ▾</small></a></div>
+    <div class=row style="justify-content:center;gap:8px">
+      <button class="ghost small" title="Previous song" onclick="ctl('previous')">⏮</button>
+      <button class="ghost small" title="Back 15 seconds" onclick="ctl('seek',-15)"><svg width="15" height="12" viewBox="0 0 15 12" fill="currentColor" style="vertical-align:-1px"><path d="M7 0v12L0 6zM15 0v12L8 6z"/></svg> 15</button>
+      <button id=pp class=small style="min-width:62px" onclick="ctl(Q&&Q.now&&Q.now.playing?'pause':'play')">⏯</button>
+      <button class="ghost small" title="Forward 15 seconds" onclick="ctl('seek',15)">15 <svg width="15" height="12" viewBox="0 0 15 12" fill="currentColor" style="vertical-align:-1px"><path d="M0 0v12l7-6zM8 0v12l7-6z"/></svg></button>
+      <button class="ghost small" title="Next song" onclick="ctl('next')">⏭</button>
+    </div>
+    <div class=row style="margin-top:12px"><span>🔈</span><input type=range id=vol min=0 max=100 style="padding:0;accent-color:var(--accent)" oninput="$('#volv').textContent=this.value" onchange="ctl('volume',this.value)"><span id=volv style="min-width:26px;text-align:right"></span></div>
+    <div id=amore style="display:none;margin-top:12px" class=btns>
+      <form method=post action="/admin/party/start" onsubmit="return confirm('Restart the party from the top of the playlist? This replaces what is queued on the speaker.')" style="display:inline"><button class="ghost small">↻ Restart the party from the playlist</button></form>
+      <button class="ghost small" onclick="restartApp()">⟳ Restart the jukebox app</button>
+      <a href="/admin"><button class="ghost small">⚙ Admin settings</button></a>
+    </div>
+  </div>{% endif %}
+  <div class=tabs><button id=tabS class=on onclick="show('s')">Search</button><button id=tabP onclick="show('p')">Up next <span id=pcount></span></button></div>
+
+  <div id=viewS>
+    <form id=f class=searchbar><input id=q type=search enterkeyhint=search placeholder="Search songs, artists, albums" autocomplete=off></form>
+    <div id=results><div class=empty>🔎 Search for anything. Tap <b>Add</b> and it goes in the queue.</div></div>
+  </div>
+  <div id=viewP style="display:none">
+    <p class=sub id=pnote></p>
+    <div id=plist class=card><div class=skel></div><div class=skel></div></div>
+  </div>
+{% endif %}
+<p style="margin-top:40px;text-align:center"><small>{% if is_admin %}<a href="/tv">Party screen</a> · {% endif %}<a href="/admin">Admin</a></small></p>
+</div>
+
+<div class=sheet id=installsheet onclick="if(event.target.id==='installsheet')this.classList.remove('show')"><div class=box id=installbox></div></div>
+<div class=sheet id=sheet><div class=box>
+  <h3>What's your name?</h3><p class=sub>So everyone knows who picked the bangers. You only do this once.</p>
+  <form id=nameform class=row><input id=nameinput maxlength=24 placeholder="e.g. Sarah" autocomplete=given-name><button>Save</button></form>
+  <p style="text-align:center;margin:14px 0 0"><a onclick="saveName('')">Skip</a></p>
+</div></div>
+<div id=toast class=toast></div>
+
+<script>
+const IS_ADMIN = {{ 'true' if is_admin else 'false' }};
+const BLOCK_EXPLICIT = {{ 'true' if block_explicit else 'false' }};
+let myName = {{ name|tojson }};
+const $=s=>document.querySelector(s);
+const T={};let tid=0;
+let lastSearch=null, songState=null, Q=null, view='s', searchSeq=0, pendingAdd=null;
+const added=new Set();
+function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('show');clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove('show'),2600)}
+function fmt(s){s=Math.max(0,Math.floor(s||0));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')}
+async function api(url,body){const r=await fetch(url,body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{});
+  let d={};try{d=await r.json()}catch(e){d={error:'Something went wrong'}}return d}
+
+/* ---------- name ---------- */
+function renderHello(){const h=$('#hello');if(!h)return;
+  h.innerHTML=myName?`Hi <b>${esc(myName)}</b><br><a onclick="askName()">change</a>`:`<a onclick="askName()">Set your name</a>`}
+function askName(cb){pendingAdd=cb||null;$('#nameinput').value=myName||'';$('#sheet').classList.add('show');setTimeout(()=>$('#nameinput').focus(),50)}
+async function saveName(n){const d=await api('/api/name',{name:n});myName=d.name||'';try{localStorage.setItem('asked','1')}catch(e){}
+  $('#sheet').classList.remove('show');renderHello();if(pendingAdd){const f=pendingAdd;pendingAdd=null;f()}}
+$('#nameform')&&($('#nameform').onsubmit=e=>{e.preventDefault();saveName($('#nameinput').value.trim())});
+$('#sheet')&&($('#sheet').onclick=e=>{if(e.target.id==='sheet'){$('#sheet').classList.remove('show');pendingAdd=null}});
+function asked(){try{return localStorage.getItem('asked')}catch(e){return true}}
+
+/* ---------- rows ---------- */
+function addBtn(t){const id=++tid;T[id]=t;
+  if(BLOCK_EXPLICIT&&t.explicit)return `<button class="ghost small" disabled>Explicit</button>`;
+  if(added.has(t.uri))return `<button class="added small" disabled>Added ✓</button>`;
+  return `<button class=small onclick="add(${id},this)">Add</button>`}
+function row(t,opts={}){
+  const left=opts.num?`<div class=num>${t.number||''}</div>`:`<img src="${esc(t.image)}" alt="" loading=lazy>`;
+  const sub=opts.num?t.artists:(t.artists+(t.album?' · '+t.album:''));
+  return `<div class=track>${left}<div class=meta><div class=t>${esc(t.name)}${t.explicit?' <small>🅴</small>':''}</div><div class=a>${esc(sub)}</div></div>${addBtn(t)}</div>`}
+function albumTile(a){return `<div class=album onclick="openAlbum('${esc(a.id)}')"><img src="${esc(a.image)}" alt="" loading=lazy><div class=t>${esc(a.name)}</div><div class=a>${esc(a.year)}</div></div>`}
+function skeleton(n){return '<div class=card>'+'<div class=skel></div>'.repeat(n)+'</div>'}
+
+/* ---------- search ---------- */
+function renderSearch(d){
+  let h='';
+  if(d.artist){h+=`<div class=artist><img src="${esc(d.artist.image)}" alt=""><div><div class=n>${esc(d.artist.name)}</div><small>Artist</small></div></div>`}
+  if(d.popular.length){h+=`<h2>Popular${d.artist?' · '+esc(d.artist.name):''}</h2><div class=card>${d.popular.map(t=>row(t)).join('')}</div>`}
+  if(d.albums.length){h+=`<h2>Albums</h2><div class=albums>${d.albums.map(albumTile).join('')}</div>`}
+  if((d.compilations||[]).length){h+=`<h2>Compilations</h2><div class=albums>${d.compilations.map(albumTile).join('')}</div>`}
+  if((d.singles||[]).length){h+=`<h2>Singles &amp; EPs</h2><div class=albums>${d.singles.map(albumTile).join('')}</div>`}
+  h+=`<h2>${d.popular.length?'Other songs':'Songs'}</h2><div class=card id=songs>${d.songs.length?d.songs.map(t=>row(t)).join(''):'<div class=empty>No songs found.</div>'}</div>`;
+  if(d.next_offset&&d.songs.length)h+=`<button class="ghost more" id=morebtn onclick="moreSongs()">Show more songs</button>`;
+  $('#results').innerHTML=h;}
+async function search(q){const my=++searchSeq;
+  $('#results').innerHTML=skeleton(6);
+  const d=await api('/api/search?q='+encodeURIComponent(q));
+  if(my!==searchSeq)return;  // a newer search has started
+  if(d.error){$('#results').innerHTML=`<div class="card pad">${esc(d.error)}</div>`;return}
+  lastSearch=d;songState={q,offset:d.next_offset};renderSearch(d)}
+async function moreSongs(){const b=$('#morebtn');b.disabled=true;b.textContent='Loading…';
+  const d=await api(`/api/more-songs?q=${encodeURIComponent(songState.q)}&offset=${songState.offset}`);
+  if(d.songs&&d.songs.length){const have=new Set(lastSearch.songs.map(t=>t.uri));const fresh=d.songs.filter(t=>!have.has(t.uri));
+    lastSearch.songs.push(...fresh);$('#songs').insertAdjacentHTML('beforeend',fresh.map(t=>row(t)).join(''))}
+  if(d.next_offset&&d.songs&&d.songs.length){songState.offset=d.next_offset;b.disabled=false;b.textContent='Show more songs'}else b.remove()}
+async function openAlbum(id){const y=window.scrollY;
+  $('#results').innerHTML=skeleton(8);
+  const d=await api('/api/album/'+id);
+  if(d.error){$('#results').innerHTML=`<button class=back onclick="backToSearch()">← Back</button><div class="card pad">${esc(d.error)}</div>`;return}
+  const a=d.album;
+  $('#results').innerHTML=`<button class=back onclick="backToSearch(${y})">← Back to results</button>
+   <div class=albhead><img src="${esc(a.image)}" alt=""><div><div style="font-weight:800;font-size:1.15rem">${esc(a.name)}</div><small>${esc(a.artists)} · ${esc(a.year)} · ${d.tracks.length} songs</small></div></div>
+   <div class=card>${d.tracks.map(t=>row(t,{num:true})).join('')}</div>`;window.scrollTo(0,0)}
+function backToSearch(y){if(lastSearch){renderSearch(lastSearch);window.scrollTo(0,y||0)}}
+let typing;
+const f=$('#f');
+if(f){
+  f.onsubmit=e=>{e.preventDefault();clearTimeout(typing);const q=$('#q').value.trim();if(q){$('#q').blur();search(q)}};
+  $('#q').addEventListener('input',e=>{clearTimeout(typing);const q=e.target.value.trim();
+    if(!q){searchSeq++;$('#results').innerHTML='';return}
+    if(q.length>=2)typing=setTimeout(()=>search(q),550)});
+}
+
+/* ---------- add / remove / vote ---------- */
+async function add(id,b){const t=T[id];
+  if(!myName&&!asked()){askName(()=>add(id,b));return}
+  b.disabled=true;b.textContent='…';
+  const d=await api('/api/add',{uri:t.uri,name:t.name,artists:t.artists,image:t.image,explicit:t.explicit});
+  if(d.ok){added.add(t.uri);b.className='added small';b.textContent='Added ✓';toast(d.warning||('🎶 '+t.name+' is in the queue'));if(navigator.vibrate)navigator.vibrate(30);loadQueue()}
+  else{b.disabled=false;b.textContent='Add';toast(d.error||'Something went wrong')}}
+async function removeMine(id,b){const t=T[id];if(!confirm('Remove “'+t.name+'”?'))return;
+  b.disabled=true;
+  const d=await api('/api/remove',{uri:t.uri});if(d.ok){added.delete(t.uri);toast('Removed '+t.name);loadQueue()}else{b.disabled=false;toast(d.error||'Something went wrong')}}
+async function vote(id,b){const t=T[id];b.disabled=true;
+  const d=await api('/api/vote',{uri:t.uri});
+  if(d.ok){toast(d.voted?'👍 Voted! Songs with more votes play sooner':'Vote taken back');if(navigator.vibrate)navigator.vibrate(20)}else toast(d.error||'Something went wrong');
+  loadQueue()}
+
+/* ---------- queue / now playing ---------- */
+function show(v){view=v;$('#viewS').style.display=v==='s'?'':'none';$('#viewP').style.display=v==='p'?'':'none';
+  $('#tabS').classList.toggle('on',v==='s');$('#tabP').classList.toggle('on',v==='p');if(v==='p'){renderQueue(true);loadQueue()}}
+function qRow(t,i,party){const id=++tid;T[id]=t;
+  let btns='';
+  if(party)btns+=`<button class="vote${t.voted?' on':''}" onclick="vote(${id},this)">👍 ${t.votes||''}</button>`;
+  if(t.mine)btns+=`<button class="danger small" onclick="removeMine(${id},this)" title="Remove">✕</button>`;
+  const by=t.by?`<span class=by>${esc(t.by)}</span> · `:(t.mine?'<span class=tag>You</span>':'');
+  return `<div class="track${t.mine?' mine':''}"><div class=num>${i+1}</div><img src="${esc(t.image)}" alt="" loading=lazy><div class=meta><div class=t>${esc(t.name)}</div><div class=a>${by}${esc(t.artists)}</div></div><div class=actions>${btns}</div></div>`}
+let npBase=null;
+function renderAdmin(){const a=$('#adminbar');if(!a)return;
+  if(!Q||!Q.party||!Q.now){a.style.display='none';return}a.style.display='';
+  $('#pp').textContent=Q.now.playing?'⏸':'▶';
+  if(document.activeElement!==$('#vol')&&Q.now.volume!=null){$('#vol').value=Q.now.volume;$('#volv').textContent=Q.now.volume}}
+async function ctl(action,value){const d=await api('/admin/api/control',{action,value});
+  if(d.error){toast(d.error);return}
+  if(Q&&Q.now&&d.now){Object.assign(Q.now,{playing:d.now.playing,volume:d.now.volume,position:d.now.position});renderAdmin();renderNow()}
+  setTimeout(loadQueue,800)}
+async function restartApp(){if(!confirm('Restart the jukebox app? It takes about 10 seconds and nothing is lost.'))return;
+  await api('/admin/api/restart',{});toast('Restarting… back in a few seconds');setTimeout(()=>location.reload(),9000)}
+function renderNow(){const el=$('#np');if(!el)return;renderAdmin();
+  if(!Q||!Q.party||!Q.now||!Q.now.title){el.innerHTML='';return}
+  const n=Q.now;npBase={pos:n.position,dur:n.duration,at:Date.now(),playing:n.playing};
+  el.innerHTML=`<div class="np${n.playing?'':' paused'}"><div class=bg style="background-image:url('${esc(n.image)}')"></div>
+   <img src="${esc(n.image)}" alt=""><div class=meta><div class=lbl><span class=eq><b></b><b></b><b></b></span>${n.playing?'Now playing':'Paused'}</div>
+   <div class=t>${esc(n.title)}</div><div class=a>${esc(n.artist)}${n.by?' · added by <span class=by>'+esc(n.by)+'</span>':''}</div>
+   <div class=bar><i id=npbar></i></div></div></div>`;tick()}
+function tick(){const b=$('#npbar');if(!b||!npBase||!npBase.dur)return;
+  const p=npBase.pos+(npBase.playing?(Date.now()-npBase.at)/1000:0);b.style.width=Math.min(100,100*p/npBase.dur)+'%'}
+setInterval(tick,1000);
+let qSig;
+function renderQueue(force){const el=$('#plist');if(!el||!Q)return;
+  // skip the redraw when nothing changed, so the list doesn't flicker
+  const sig=JSON.stringify([Q.error,Q.party,(Q.upcoming||Q.tracks||[]).map(t=>[t.uri,t.votes,t.voted,t.mine,t.by])]);
+  if(!force&&sig===qSig&&el.querySelector('.track,.empty'))return;qSig=sig;
+  if(Q.error){el.innerHTML=`<div class=empty>${esc(Q.error)}</div>`;return}
+  if(Q.party){
+    $('#pnote').innerHTML=`Coming up next. 👍 the ones you love: songs with more votes jump the queue.`;
+    $('#pcount').textContent=Q.upcoming_total?`(${Q.upcoming_total})`:'';
+    el.innerHTML=Q.upcoming.length?Q.upcoming.map((t,i)=>qRow(t,i,true)).join(''):'<div class=empty>Nothing queued. Go and add something!</div>';
+  }else{
+    $('#pnote').textContent='Everything on the playlist, in play order. You can remove songs you added.';
+    $('#pcount').textContent=Q.tracks.length?`(${Q.tracks.length})`:'';
+    el.innerHTML=Q.tracks.length?Q.tracks.map((t,i)=>qRow(t,i,false)).join(''):'<div class=empty>Nothing yet. Be the first!</div>';
+  }}
+let alertT;
+async function loadQueue(){if(!$('#plist'))return;Q=await api('/api/queue');renderNow();
+  if(Q.alert&&Q.alert.t!==alertT){if(alertT!==undefined)toast(Q.alert.msg);alertT=Q.alert.t}else if(!Q.alert&&alertT===undefined)alertT=null;
+  if(view==='p'||!$('#pcount').textContent)renderQueue();else if(Q.party)$('#pcount').textContent=Q.upcoming_total?`(${Q.upcoming_total})`:'';else $('#pcount').textContent=Q.tracks&&Q.tracks.length?`(${Q.tracks.length})`:''}
+/* ---------- install as an app ---------- */
+let deferredPrompt=null;
+const standalone=window.matchMedia('(display-mode: standalone)').matches||navigator.standalone;
+const isIOS=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+const isAndroid=/Android/.test(navigator.userAgent);
+window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredPrompt=e;maybeShowApp()});
+function maybeShowApp(){let hidden=false;try{hidden=localStorage.getItem('appHidden')}catch(e){}
+  if(!standalone&&!hidden&&(isIOS||isAndroid||deferredPrompt)&&$('#getapp'))$('#getapp').style.display=''}
+function hideApp(){$('#getapp').style.display='none';try{localStorage.setItem('appHidden','1')}catch(e){}}
+async function showInstall(){
+  if(deferredPrompt){deferredPrompt.prompt();const r=await deferredPrompt.userChoice;deferredPrompt=null;if(r.outcome==='accepted')hideApp();return}
+  let h='<h3>📲 Add Jukebox to your home screen</h3>';
+  if(isIOS)h+=`<ol style="padding-left:20px;line-height:1.8"><li>Open this page in <b>Safari</b>.</li><li>Tap the <b>Share</b> button <svg width="16" height="20" viewBox="0 0 16 20" fill="none" stroke="#3b9cff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px"><path d="M8 13V2M4.5 5.5L8 2l3.5 3.5"/><path d="M5 8H3a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V9a1 1 0 0 0-1-1h-2"/></svg> (the square with an arrow, at the bottom).</li><li>Scroll down and tap <b>Add to Home Screen</b>.</li><li>Tap <b>Add</b>. Jukebox appears with your apps and opens full screen.</li></ol>`;
+  else if(isAndroid)h+=`<ol style="padding-left:20px;line-height:1.8"><li>Open this page in <b>Chrome</b>.</li><li>Tap the <b>⋮</b> menu (top right).</li><li>Tap <b>Add to Home screen</b> (or <b>Install app</b> if you see it).</li><li>Tap <b>Add</b>. Jukebox appears on your home screen.</li></ol>`;
+  else h+=`<p>Open this page on your phone and use your browser's <b>Add to Home Screen</b> option.</p>`;
+  h+='<button class=more onclick="$(\'#installsheet\').classList.remove(\'show\')">Got it</button>';
+  $('#installbox').innerHTML=h;$('#installsheet').classList.add('show')}
+maybeShowApp();
+
+if($('#plist')){renderHello();loadQueue();setInterval(()=>{if(!document.hidden)loadQueue()},5000);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)loadQueue()})}
+</script></body></html>

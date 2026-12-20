@@ -1,0 +1,16 @@
+<!doctype html><html lang=en><head><meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1"><link rel=icon href="/static/icon.svg">
+<title>Jukebox admin</title><link rel=stylesheet href="/static/style.css?v=3"></head><body><div class=wrap>
+<h1>Admin</h1>{% if error %}<div class="msg err">{{ error }}</div>{% endif %}
+<form method=post class="card pad" style="margin-top:14px">
+{% if creating %}
+  <p style="margin-top:0">First time here. Choose a PIN for the admin page.</p>
+  <label>New admin PIN</label><input type=password name=pin inputmode=numeric autofocus>
+  <label>Type it again</label><input type=password name=pin2 inputmode=numeric>
+  <div style="margin-top:14px"><button>Save PIN</button></div>
+{% else %}
+  <label>Admin PIN</label>
+  <div class=row><input type=password name=pin inputmode=numeric autofocus><button>Log in</button></div>
+{% endif %}
+</form>
+<p><small><a href="/">← Back to jukebox</a></small></p></div></body></html>

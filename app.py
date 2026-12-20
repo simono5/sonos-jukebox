@@ -1,0 +1,942 @@
+"""
+Sonos Jukebox - a LAN-only party jukebox.
+
+Guests search Spotify and add songs. Songs go onto one Spotify playlist and,
+when a party is running, straight into the Sonos room's queue so they play.
+Guests can vote songs up, remove their own, and see what's playing.
+
+Only the owner logs in to Spotify (once, from the admin page). Settings and
+the Spotify login are stored in /data/config.json.
+"""
+import base64
+import hmac
+import io
+import json
+import os
+import re
+import secrets
+import threading
+import time
+import urllib.parse
+from concurrent.futures import ThreadPoolExecutor
+from functools import wraps
+
+import qrcode
+import qrcode.image.svg
+import requests
+from flask import (Flask, Response, jsonify, redirect, render_template, request,
+                   session, url_for)
+from werkzeug.security import check_password_hash, generate_password_hash
+
+import sonos_ctl as sonos
+
+DATA_DIR = os.environ.get("DATA_DIR", "/data")
+PORT = int(os.environ.get("PORT", 8185))
+CONFIG_PATH = os.path.join(DATA_DIR, "config.json")
+ADDS_PATH = os.path.join(DATA_DIR, "adds.json")
+ENV_ADMIN_PIN = os.environ.get("ADMIN_PIN", "")
+REDIRECT_URI = os.environ.get("SPOTIFY_REDIRECT_URI", "http://127.0.0.1:8888/callback")
+SCOPES = "playlist-read-private playlist-modify-private playlist-modify-public"
+API = "https://api.spotify.com/v1"
+MARKET = os.environ.get("MARKET", "GB")
+ID_RE = re.compile(r"^[A-Za-z0-9]{10,40}$")
+
+app = Flask(__name__)
+app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.permanent_session_lifetime = 60 * 60 * 24 * 90  # remember a guest's phone for 90 days
+token_lock = threading.Lock()
+meta_lock = threading.Lock()
+pool = ThreadPoolExecutor(max_workers=8)
+
+DEFAULTS = {
+    "secret_key": None,
+    "refresh_token": None,
+    "access_token": None,
+    "expires_at": 0,
+    "spotify_user": None,
+    "playlist_id": None,
+    "playlist_name": None,
+    "guest_pin": "",
+    "max_per_hour": 10,
+    "block_duplicates": True,
+    "block_explicit": False,
+    "oauth_state": None,
+    "admin_pin_hash": None,
+    "client_id": os.environ.get("SPOTIFY_CLIENT_ID", ""),
+    "client_secret": os.environ.get("SPOTIFY_CLIENT_SECRET", ""),
+    "rooms": [],
+    "room_ip": None,
+    "room_name": None,
+    "party_on": False,
+    "guest_url": "",
+    "lock_on": True,
+    "max_volume": 0,
+}
+
+
+# ---------- storage ----------
+def save_json(path, data):
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(data, f, indent=1)
+    os.replace(tmp, path)
+
+
+def load_config():
+    os.makedirs(DATA_DIR, exist_ok=True)
+    cfg = dict(DEFAULTS)
+    if os.path.exists(CONFIG_PATH):
+        with open(CONFIG_PATH) as f:
+            cfg.update(json.load(f))
+    if not cfg["secret_key"]:
+        cfg["secret_key"] = secrets.token_hex(32)
+        save_json(CONFIG_PATH, cfg)
+    return cfg
+
+
+CFG = load_config()
+app.secret_key = CFG["secret_key"]
+
+
+def save_config():
+    save_json(CONFIG_PATH, CFG)
+
+
+def load_meta():
+    try:
+        with open(ADDS_PATH) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+# track uri -> {"gid", "by" (name), "t", "votes": [gids], "title", "artists", "image"}
+META = load_meta()
+
+
+def save_meta():
+    save_json(ADDS_PATH, META)
+
+
+recent_adds = {}  # ip -> [timestamps], for the hourly limit
+search_cache = {}  # query -> (time, result)
+
+
+# ---------- guests ----------
+def guest_id():
+    """A random id kept in each guest's browser cookie, so we know whose songs are whose."""
+    if "gid" not in session:
+        session["gid"] = secrets.token_hex(8)
+    session.permanent = True
+    return session["gid"]
+
+
+def guest_name():
+    return session.get("name") or ""
+
+
+def pin_ok(given, expected):
+    return hmac.compare_digest(str(given or ""), str(expected or ""))
+
+
+def guest_allowed():
+    return not CFG["guest_pin"] or session.get("guest_ok") or session.get("admin")
+
+
+def guest_api(f):
+    @wraps(f)
+    def wrapper(*a, **kw):
+        if not guest_allowed():
+            return jsonify(error="PIN required"), 403
+        try:
+            return f(*a, **kw)
+        except NotConnected as e:
+            return jsonify(error=str(e)), 503
+    return wrapper
+
+
+# ---------- spotify ----------
+class NotConnected(Exception):
+    pass
+
+
+def _basic_auth():
+    raw = f"{CFG['client_id']}:{CFG['client_secret']}".encode()
+    return "Basic " + base64.b64encode(raw).decode()
+
+
+def _token_request(data):
+    r = requests.post("https://accounts.spotify.com/api/token", data=data,
+                      headers={"Authorization": _basic_auth()}, timeout=15)
+    if r.status_code != 200:
+        raise NotConnected(f"Spotify login failed ({r.status_code}): {r.text[:200]}")
+    return r.json()
+
+
+def access_token():
+    with token_lock:
+        if not CFG["refresh_token"]:
+            raise NotConnected("Spotify is not connected yet.")
+        if CFG["access_token"] and time.time() < CFG["expires_at"] - 60:
+            return CFG["access_token"]
+        try:
+            tok = _token_request({"grant_type": "refresh_token",
+                                  "refresh_token": CFG["refresh_token"]})
+        except NotConnected:
+            CFG["refresh_token"] = None
+            CFG["access_token"] = None
+            save_config()
+            raise NotConnected("Spotify login has expired. Reconnect it on the admin page.")
+        CFG["access_token"] = tok["access_token"]
+        CFG["expires_at"] = time.time() + tok.get("expires_in", 3600)
+        if tok.get("refresh_token"):
+            CFG["refresh_token"] = tok["refresh_token"]
+        save_config()
+        return CFG["access_token"]
+
+
+def sp(method, path, **kw):
+    headers = {"Authorization": f"Bearer {access_token()}"}
+    r = requests.request(method, API + path, headers=headers, timeout=15, **kw)
+    if r.status_code == 401:
+        CFG["expires_at"] = 0
+        headers = {"Authorization": f"Bearer {access_token()}"}
+        r = requests.request(method, API + path, headers=headers, timeout=15, **kw)
+    return r
+
+
+def _get(path, **params):
+    r = sp("GET", path, params=params)
+    return r.json() if r.status_code == 200 else {}
+
+
+def _search(q, types, offset=0):
+    return _get("/search", q=q, type=types, limit=10, offset=offset, market=MARKET)
+
+
+def _img(images):
+    images = images or []
+    return (images[1] if len(images) > 1 else images[0])["url"] if images else ""
+
+
+def track_summary(t):
+    return {
+        "uri": t.get("uri"),
+        "name": t.get("name"),
+        "artists": ", ".join(a["name"] for a in t.get("artists", [])),
+        "album": (t.get("album") or {}).get("name", ""),
+        "image": _img((t.get("album") or {}).get("images")),
+        "explicit": t.get("explicit", False),
+    }
+
+
+def album_summary(a):
+    return {
+        "id": a.get("id"), "name": a.get("name"),
+        "year": (a.get("release_date") or "")[:4], "type": a.get("album_type", ""),
+        "artists": ", ".join(x["name"] for x in a.get("artists", [])),
+        "image": _img(a.get("images")),
+    }
+
+
+def _norm(s):
+    return re.sub(r"[^a-z0-9]", "", (s or "").lower())
+
+
+def _dedupe(tracks, seen=None):
+    seen = set() if seen is None else seen
+    out = []
+    for t in tracks:
+        key = (_norm(t["name"]), _norm(t["artists"]))
+        if t["uri"] and key not in seen:
+            seen.add(key)
+            out.append(t)
+    return out
+
+
+def _tracks_from(data):
+    return [track_summary(t) for t in (data.get("tracks") or {}).get("items", []) if t]
+
+
+def playlist_tracks():
+    out, offset = [], 0
+    while CFG["playlist_id"] and offset < 500:
+        r = sp("GET", f"/playlists/{CFG['playlist_id']}/items", params={"limit": 50, "offset": offset})
+        if r.status_code != 200:
+            break
+        data = r.json()
+        for entry in data.get("items", []):
+            t = entry.get("item") or entry.get("track")
+            if t and t.get("uri"):
+                out.append(track_summary(t))
+        if not data.get("next"):
+            break
+        offset += 50
+    return out
+
+
+def is_explicit(uri, claimed):
+    """Check with Spotify when we can; fall back to what the page told us."""
+    tid = uri.split(":")[-1]
+    data = _get("/tracks", ids=tid, market=MARKET)
+    tracks = data.get("tracks") or []
+    if tracks and tracks[0]:
+        return bool(tracks[0].get("explicit"))
+    return bool(claimed)
+
+
+# ---------- party (Sonos) helpers ----------
+def party_on():
+    return bool(CFG["party_on"] and CFG["room_ip"])
+
+
+def _entry(uri):
+    return META.get(uri) or {}
+
+
+def decorate(item, me):
+    """Add who-added-it and vote info to a queue or playlist item."""
+    uri = item.get("uri") or (f"spotify:track:{item['track_id']}" if item.get("track_id") else None)
+    m = _entry(uri) if uri else {}
+    votes = m.get("votes", [])
+    item.update(uri=uri, by=m.get("by") or "", mine=bool(m.get("gid")) and m.get("gid") == me,
+                votes=len(votes), voted=me in votes)
+    return item
+
+
+def party_state(me, upcoming_limit=100):
+    ip = CFG["room_ip"]
+    np = sonos.now_playing(ip)
+    q = sonos.queue(ip, around=np["queue_pos"])
+    cur = np["queue_pos"] - 1
+    upcoming = [decorate(dict(i), me) for i in q["items"] if i["index"] > cur][:upcoming_limit]
+    now = decorate(dict(np), me)
+    now["image"] = np["art"]
+    for i in upcoming:
+        i["image"] = i["art"]
+        i["name"] = i["title"]
+        i["artists"] = i["artist"]
+    return {"party": True, "now": now, "upcoming": upcoming,
+            "upcoming_total": max(0, q["size"] - np["queue_pos"]), "room": np["room"],
+            "alert": recent_alert()}
+
+
+# ---------- party lock ----------
+LOCK = {"pos": 1, "members": None, "last_fix": 0, "count": 0, "event": None}
+
+
+def _lock_event(msg):
+    LOCK["count"] += 1
+    LOCK["last_fix"] = time.time()
+    LOCK["event"] = {"t": time.time(), "msg": msg}
+    app.logger.warning("party lock: %s", msg)
+
+
+def watchdog():
+    """While a party is on, keep the room on the party queue and the group together."""
+    while True:
+        time.sleep(3)
+        try:
+            if not (party_on() and CFG["lock_on"]):
+                LOCK["members"] = None
+                continue
+            ip, now = CFG["room_ip"], time.time()
+            uri = sonos.media_uri(ip)
+            if not uri.startswith("x-rincon-queue:"):
+                # only step in when someone is actively playing something else,
+                # never start music on a speaker that's paused or stopped
+                if now - LOCK["last_fix"] > 5 and sonos.now_playing(ip)["playing"]:
+                    sonos.reclaim(ip, LOCK["pos"] - 1)
+                    _lock_event("Nice try! 😄 The jukebox is in charge tonight.")
+                continue
+            np = sonos.now_playing(ip)
+            if np["queue_pos"]:
+                LOCK["pos"] = np["queue_pos"]
+            mem = sonos.members(ip)
+            if LOCK["members"] is None:
+                LOCK["members"] = set(mem)
+            else:
+                missing = LOCK["members"] - mem
+                if missing and now - LOCK["last_fix"] > 5:
+                    for m in missing:
+                        sonos.rejoin(ip, m)
+                    _lock_event("Nice try! 😄 That speaker is back in the party.")
+                LOCK["members"] |= mem  # speakers you add to the group stay in it
+            if CFG["max_volume"]:
+                sonos.cap_volume(ip, int(CFG["max_volume"]))
+        except Exception as e:
+            app.logger.warning("party lock: %s", e)
+
+
+threading.Thread(target=watchdog, daemon=True).start()
+
+
+def recent_alert():
+    e = LOCK["event"]
+    return e if e and time.time() - e["t"] < 20 else None
+
+
+# ---------- guest pages ----------
+def guest_link():
+    if CFG["guest_url"]:
+        return CFG["guest_url"]
+    ip = sonos.server_ip(CFG["room_ip"] or "192.168.1.1")
+    return f"http://{ip}:{PORT}/" if ip else request.host_url
+
+
+@app.route("/")
+def index():
+    guest_id()
+    return render_template("guest.html", needs_pin=not guest_allowed(),
+                           playlist_name=CFG["playlist_name"], name=guest_name(),
+                           ready=bool(CFG["refresh_token"] and CFG["playlist_id"]),
+                           block_explicit=CFG["block_explicit"], is_admin=bool(session.get("admin")))
+
+
+@app.route("/tv")
+def tv():  # admin only: open it on the TV once, log in, and it stays logged in
+    if not session.get("admin"):
+        session["after_login"] = "/tv"
+        return redirect(url_for("admin_login"))
+    return render_template("tv.html", link=guest_link(), playlist_name=CFG["playlist_name"])
+
+
+@app.get("/qr.svg")
+def qr_svg():
+    img = qrcode.make(guest_link(), image_factory=qrcode.image.svg.SvgPathImage, border=1, box_size=12)
+    buf = io.BytesIO()
+    img.save(buf)
+    return Response(buf.getvalue(), mimetype="image/svg+xml",
+                    headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/manifest.webmanifest")
+def manifest():
+    return jsonify(name="Jukebox", short_name="Jukebox", start_url="/", scope="/", display="standalone",
+                   background_color="#0d0f14", theme_color="#0d0f14",
+                   icons=[{"src": "/static/icon-180.png", "sizes": "180x180", "type": "image/png"},
+                          {"src": "/static/icon.svg", "sizes": "any", "type": "image/svg+xml"}])
+
+
+@app.post("/guest-pin")
+def guest_pin():
+    if pin_ok(request.form.get("pin"), CFG["guest_pin"]):
+        session["guest_ok"] = True
+    return redirect(url_for("index"))
+
+
+@app.post("/api/name")
+@guest_api
+def api_name():
+    name = re.sub(r"\s+", " ", (request.json or {}).get("name", "")).strip()[:24]
+    session["name"] = name
+    guest_id()
+    me = session["gid"]
+    with meta_lock:  # rename the guest's earlier songs too
+        for m in META.values():
+            if m.get("gid") == me:
+                m["by"] = name
+        save_meta()
+    return jsonify(ok=True, name=name)
+
+
+@app.get("/api/queue")
+def api_queue():  # read-only, so the TV screen works even with a guest PIN
+    me = guest_id()
+    if party_on():
+        try:
+            return jsonify(party_state(me))
+        except Exception as e:  # speaker asleep / unreachable
+            app.logger.warning("sonos: %s", e)
+    try:
+        tracks = [decorate(t, me) for t in playlist_tracks()]
+    except NotConnected as e:
+        return jsonify(error=str(e)), 503
+    return jsonify(party=False, tracks=tracks, playlist_name=CFG["playlist_name"])
+
+
+@app.get("/api/search")
+@guest_api
+def api_search():
+    q = (request.args.get("q") or "").strip()[:100]
+    if not q:
+        return jsonify(artist=None, popular=[], albums=[], compilations=[], singles=[], songs=[])
+    key = q.lower()
+    hit = search_cache.get(key)
+    if hit and time.time() - hit[0] < 300:
+        return jsonify(hit[1])
+
+    jobs = [pool.submit(_search, q, "artist,album,track", 0)] + \
+           [pool.submit(_search, q, "track", o) for o in (10, 20, 30)]
+    first, *more = [j.result() for j in jobs]
+    if not first:
+        return jsonify(error="Search failed. Try again."), 502
+
+    artist, popular, comp_items, single_items = None, [], [], []
+    artists = (first.get("artists") or {}).get("items", [])
+    top = artists[0] if artists else None
+    qn = _norm(q)
+    if top and qn and (qn in _norm(top["name"]) or _norm(top["name"]) in qn):
+        images = top.get("images") or []
+        artist = {"id": top["id"], "name": top["name"], "image": images[-1]["url"] if images else ""}
+        # Spotify blocks "top tracks" for personal apps, so search the artist's
+        # own songs instead: Spotify ranks the popular ones first.
+        aq = f'artist:"{top["name"]}"'
+        base = f"/artists/{top['id']}/albums"
+        pj = [pool.submit(_search, aq, "track", o) for o in (0, 10, 20)]
+        aj = [pool.submit(_get, base, include_groups="album", limit=10, offset=o, market=MARKET) for o in (0, 10, 20)]
+        cj = [pool.submit(_get, base, include_groups="compilation", limit=10, offset=o, market=MARKET) for o in (0, 10)]
+        sj = [pool.submit(_get, base, include_groups="single", limit=10, offset=o, market=MARKET) for o in (0, 10)]
+        pop = [t for j in pj for t in (j.result().get("tracks") or {}).get("items", [])
+               if t and any(a["id"] == top["id"] for a in t.get("artists", []))]
+        popular = _dedupe([track_summary(t) for t in pop])[:20]
+        album_items = [x for j in aj for x in j.result().get("items", [])]
+        comp_items = [x for j in cj for x in j.result().get("items", [])]
+        single_items = [x for j in sj for x in j.result().get("items", [])]
+    else:
+        album_items = (first.get("albums") or {}).get("items", [])
+
+    def unique(items):
+        # "Hot Fuss (Deluxe)" and "Hot Fuss" are the same album: show it once
+        out, seen = [], set()
+        for a in items:
+            b = _norm(re.sub(r"\s*[\(\[].*?[\)\]]", "", a.get("name") or "")) if a else ""
+            if a and b not in seen:
+                seen.add(b)
+                out.append(album_summary(a))
+        return out
+
+    songs = _tracks_from(first) + [t for m in more for t in _tracks_from(m)]
+    seen = {(_norm(t["name"]), _norm(t["artists"])) for t in popular}
+    result = dict(artist=artist, popular=popular, albums=unique(album_items),
+                  compilations=unique(comp_items), singles=unique(single_items),
+                  songs=_dedupe(songs, seen), next_offset=40)
+    if len(search_cache) > 300:
+        search_cache.clear()
+    search_cache[key] = (time.time(), result)
+    return jsonify(result)
+
+
+@app.get("/api/more-songs")
+@guest_api
+def api_more_songs():
+    q = (request.args.get("q") or "").strip()[:100]
+    try:
+        offset = max(0, min(int(request.args.get("offset", 40)), 900))
+    except ValueError:
+        offset = 40
+    pages = [pool.submit(_search, q, "track", offset + i * 10) for i in range(3)]
+    songs = [t for p in pages for t in _tracks_from(p.result())]
+    return jsonify(songs=songs, next_offset=offset + 30 if songs else None)
+
+
+@app.get("/api/album/<album_id>")
+@guest_api
+def api_album(album_id):
+    if not ID_RE.match(album_id):
+        return jsonify(error="Unknown album"), 404
+    a = _get(f"/albums/{album_id}", market=MARKET)
+    if not a:
+        return jsonify(error="Couldn't open that album."), 502
+    info = album_summary(a)
+    items = (a.get("tracks") or {}).get("items", [])
+    nxt, offset = (a.get("tracks") or {}).get("next"), len(items)
+    while nxt and offset < 200:
+        page = _get(f"/albums/{album_id}/tracks", limit=50, offset=offset, market=MARKET)
+        items += page.get("items", [])
+        nxt, offset = page.get("next"), offset + 50
+    tracks = [{"uri": t["uri"], "name": t.get("name"),
+               "artists": ", ".join(x["name"] for x in t.get("artists", [])),
+               "album": info["name"], "image": info["image"],
+               "explicit": t.get("explicit", False), "number": t.get("track_number")}
+              for t in items if t and t.get("uri")]
+    return jsonify(album=info, tracks=tracks)
+
+
+@app.post("/api/add")
+@guest_api
+def api_add():
+    if not CFG["playlist_id"]:
+        return jsonify(error="No playlist has been chosen yet."), 503
+    body = request.json or {}
+    uri = body.get("uri", "")
+    if not re.match(r"^spotify:track:[A-Za-z0-9]+$", uri):
+        return jsonify(error="That isn't a song."), 400
+
+    ip = request.remote_addr
+    now = time.time()
+    stamps = [t for t in recent_adds.get(ip, []) if now - t < 3600]
+    limit = int(CFG["max_per_hour"] or 0)
+    if limit and len(stamps) >= limit:
+        return jsonify(error=f"You've added {limit} songs this hour. Give someone else a go!"), 429
+    if CFG["block_explicit"] and is_explicit(uri, body.get("explicit")):
+        return jsonify(error="Explicit songs are switched off for this party."), 403
+
+    me = guest_id()
+    if party_on():
+        try:
+            state = party_state(me)
+            if CFG["block_duplicates"] and (state["now"].get("uri") == uri or
+                                            any(i["uri"] == uri for i in state["upcoming"])):
+                return jsonify(error="That song is already coming up."), 409
+        except Exception:
+            pass
+    elif CFG["block_duplicates"] and any(t["uri"] == uri for t in playlist_tracks()):
+        return jsonify(error="That song is already on the playlist."), 409
+
+    r = sp("POST", f"/playlists/{CFG['playlist_id']}/items", json={"uris": [uri]})
+    if r.status_code not in (200, 201):
+        return jsonify(error=f"Couldn't add it ({r.status_code})."), 502
+
+    warning = None
+    if party_on():
+        try:
+            sonos.add(CFG["room_ip"], uri)
+        except Exception as e:
+            app.logger.warning("sonos add: %s", e)
+            warning = "Added to the playlist, but the speaker didn't answer."
+
+    stamps.append(now)
+    recent_adds[ip] = stamps
+    with meta_lock:
+        META[uri] = {"gid": me, "by": guest_name(), "t": int(now), "votes": [],
+                     "title": body.get("name", ""), "artists": body.get("artists", ""),
+                     "image": body.get("image", "")}
+        save_meta()
+    return jsonify(ok=True, warning=warning)
+
+
+def remove_everywhere(uri):
+    r = sp("DELETE", f"/playlists/{CFG['playlist_id']}/items", json={"items": [{"uri": uri}]})
+    if party_on():
+        try:
+            cur = sonos.now_playing(CFG["room_ip"])["queue_pos"]
+            sonos.remove(CFG["room_ip"], uri.split(":")[-1], after_index=cur)
+        except Exception as e:
+            app.logger.warning("sonos remove: %s", e)
+    if r.status_code == 200:
+        with meta_lock:
+            META.pop(uri, None)
+            save_meta()
+    return r
+
+
+@app.post("/api/remove")
+@guest_api
+def api_remove():
+    uri = (request.json or {}).get("uri", "")
+    owner = _entry(uri).get("gid")
+    if not owner or owner != session.get("gid"):
+        return jsonify(error="You can only remove songs you added."), 403
+    r = remove_everywhere(uri)
+    if r.status_code != 200:
+        return jsonify(error=f"Couldn't remove it ({r.status_code})."), 502
+    return jsonify(ok=True)
+
+
+@app.post("/api/vote")
+@guest_api
+def api_vote():
+    """Thumbs-up a song that's coming up. More votes = moves up the queue."""
+    if not party_on():
+        return jsonify(error="Voting works once the party has started."), 409
+    uri = (request.json or {}).get("uri", "")
+    if not re.match(r"^spotify:track:[A-Za-z0-9]+$", uri):
+        return jsonify(error="Unknown song"), 400
+    me = guest_id()
+    with meta_lock:
+        m = META.setdefault(uri, {"gid": None, "by": "", "t": int(time.time()), "votes": []})
+        votes = m.setdefault("votes", [])
+        if me in votes:
+            votes.remove(me)
+            voted = False
+        else:
+            votes.append(me)
+            voted = True
+        save_meta()
+
+    if voted:
+        try:
+            sonos.invalidate()
+            state = party_state(me, upcoming_limit=150)
+            ups = state["upcoming"]
+            mine = next((i for i in ups if i["uri"] == uri), None)
+            if mine:
+                # move it in front of the first song that has fewer votes
+                target = next((i for i in ups if i["index"] < mine["index"] and i["votes"] < mine["votes"]), None)
+                if target:
+                    sonos.move(CFG["room_ip"], mine["index"], target["index"])
+        except Exception as e:
+            app.logger.warning("sonos vote move: %s", e)
+    return jsonify(ok=True, voted=voted)
+
+
+# ---------- admin ----------
+def admin_required(f):
+    @wraps(f)
+    def wrapper(*a, **kw):
+        if not session.get("admin"):
+            if request.path.startswith("/admin/api"):
+                return jsonify(error="Log in again"), 403
+            return redirect(url_for("admin_login"))
+        return f(*a, **kw)
+    return wrapper
+
+
+def admin_pin_set():
+    return bool(ENV_ADMIN_PIN or CFG["admin_pin_hash"])
+
+
+def admin_pin_matches(pin):
+    if ENV_ADMIN_PIN:
+        return pin_ok(pin, ENV_ADMIN_PIN)
+    return bool(CFG["admin_pin_hash"]) and check_password_hash(CFG["admin_pin_hash"], pin or "")
+
+
+@app.route("/admin/login", methods=["GET", "POST"])
+def admin_login():
+    error, creating = None, not admin_pin_set()
+    if request.method == "POST":
+        pin = (request.form.get("pin") or "").strip()
+        if creating:
+            if len(pin) < 4:
+                error = "Use at least 4 digits."
+            elif pin != (request.form.get("pin2") or "").strip():
+                error = "The two PINs don't match."
+            else:
+                CFG["admin_pin_hash"] = generate_password_hash(pin)
+                save_config()
+                session["admin"] = True
+                return redirect(url_for("admin"))
+        elif admin_pin_matches(pin):
+            session["admin"] = True
+            session.permanent = True
+            nxt = session.pop("after_login", "")
+            return redirect(nxt if nxt in ("/tv",) else url_for("admin"))
+        else:
+            time.sleep(1)
+            error = "Wrong PIN"
+    return render_template("login.html", error=error, creating=creating)
+
+
+@app.get("/admin/logout")
+def admin_logout():
+    session.pop("admin", None)
+    return redirect(url_for("index"))
+
+
+@app.get("/admin")
+@admin_required
+def admin():
+    playlists, tracks, error = [], [], None
+    connected = bool(CFG["refresh_token"])
+    if connected:
+        try:
+            r = sp("GET", "/me/playlists", params={"limit": 50})
+            if r.status_code == 200:
+                playlists = [p for p in r.json().get("items", [])
+                             if p and (p.get("owner") or {}).get("id") == CFG.get("spotify_user")]
+            tracks = [decorate(t, None) for t in playlist_tracks()]
+        except NotConnected as e:
+            error, connected = str(e), False
+    return render_template("admin.html", cfg=CFG, connected=connected, playlists=playlists,
+                           tracks=tracks, error=error, setup_ok=bool(CFG["client_id"] and CFG["client_secret"]),
+                           redirect_uri=REDIRECT_URI, msg=request.args.get("msg"),
+                           party=party_on(), link=guest_link(), lock=LOCK)
+
+
+@app.post("/admin/keys")
+@admin_required
+def admin_keys():
+    cid = (request.form.get("client_id") or "").strip()
+    secret = (request.form.get("client_secret") or "").strip()
+    if not cid or not secret:
+        return redirect(url_for("admin", msg="Paste both the Client ID and the Client secret."))
+    CFG.update(client_id=cid, client_secret=secret)
+    save_config()
+    return redirect(url_for("admin", msg="Spotify keys saved. Now log in to Spotify."))
+
+
+@app.get("/admin/connect")
+@admin_required
+def admin_connect():
+    CFG["oauth_state"] = secrets.token_urlsafe(16)
+    save_config()
+    params = {"client_id": CFG["client_id"], "response_type": "code", "redirect_uri": REDIRECT_URI,
+              "scope": SCOPES, "state": CFG["oauth_state"], "show_dialog": "true"}
+    return redirect("https://accounts.spotify.com/authorize?" + urllib.parse.urlencode(params))
+
+
+@app.post("/admin/finish-connect")
+@admin_required
+def admin_finish_connect():
+    qs = urllib.parse.parse_qs(urllib.parse.urlparse((request.form.get("url") or "").strip()).query)
+    code, state = (qs.get("code") or [None])[0], (qs.get("state") or [None])[0]
+    if not code:
+        return redirect(url_for("admin", msg="That link didn't contain a Spotify code. Try again."))
+    if state != CFG.get("oauth_state"):
+        return redirect(url_for("admin", msg="That link is from an old attempt. Click Connect again."))
+    try:
+        tok = _token_request({"grant_type": "authorization_code", "code": code, "redirect_uri": REDIRECT_URI})
+    except NotConnected as e:
+        return redirect(url_for("admin", msg=str(e)))
+    CFG.update(access_token=tok["access_token"], refresh_token=tok.get("refresh_token"),
+               expires_at=time.time() + tok.get("expires_in", 3600), oauth_state=None)
+    save_config()
+    me = sp("GET", "/me")
+    if me.status_code == 200:
+        CFG["spotify_user"] = me.json().get("id")
+        save_config()
+    return redirect(url_for("admin", msg="Spotify connected."))
+
+
+@app.post("/admin/playlist")
+@admin_required
+def admin_playlist():
+    new_name = (request.form.get("new_name") or "").strip()
+    if new_name:
+        r = sp("POST", "/me/playlists", json={"name": new_name, "public": False,
+                                              "description": "Songs added from the Sonos Jukebox page"})
+        if r.status_code not in (200, 201):
+            return redirect(url_for("admin", msg=f"Couldn't create playlist ({r.status_code})."))
+        p = r.json()
+    else:
+        r = sp("GET", f"/playlists/{request.form.get('playlist_id')}", params={"fields": "id,name"})
+        if r.status_code != 200:
+            return redirect(url_for("admin", msg="Couldn't open that playlist."))
+        p = r.json()
+    CFG["playlist_id"], CFG["playlist_name"] = p["id"], p["name"]
+    save_config()
+    return redirect(url_for("admin", msg=f"Now using “{p['name']}”."))
+
+
+@app.post("/admin/settings")
+@admin_required
+def admin_settings():
+    CFG["guest_pin"] = (request.form.get("guest_pin") or "").strip()
+    try:
+        CFG["max_per_hour"] = max(0, int(request.form.get("max_per_hour") or 0))
+    except ValueError:
+        pass
+    CFG["block_duplicates"] = bool(request.form.get("block_duplicates"))
+    CFG["block_explicit"] = bool(request.form.get("block_explicit"))
+    CFG["lock_on"] = bool(request.form.get("lock_on"))
+    try:
+        CFG["max_volume"] = max(0, min(100, int(request.form.get("max_volume") or 0)))
+    except ValueError:
+        pass
+    url = (request.form.get("guest_url") or "").strip()
+    CFG["guest_url"] = url if url.startswith("http") or not url else "http://" + url
+    save_config()
+    search_cache.clear()
+    return redirect(url_for("admin", msg="Settings saved."))
+
+
+@app.post("/admin/remove")
+@admin_required
+def admin_remove():
+    r = remove_everywhere(request.form.get("uri"))
+    return redirect(url_for("admin", msg="Removed." if r.status_code == 200 else f"Couldn't remove it ({r.status_code})."))
+
+
+@app.post("/admin/clear")
+@admin_required
+def admin_clear():
+    r = sp("PUT", f"/playlists/{CFG['playlist_id']}/items", json={"uris": []})
+    recent_adds.clear()
+    if r.status_code in (200, 201):
+        with meta_lock:
+            META.clear()
+            save_meta()
+    return redirect(url_for("admin", msg="Playlist emptied." if r.status_code in (200, 201) else f"Couldn't empty it ({r.status_code})."))
+
+
+@app.post("/admin/disconnect")
+@admin_required
+def admin_disconnect():
+    CFG.update(refresh_token=None, access_token=None, expires_at=0, spotify_user=None)
+    save_config()
+    return redirect(url_for("admin", msg="Spotify disconnected."))
+
+
+@app.post("/admin/rooms")
+@admin_required
+def admin_rooms():
+    try:
+        CFG["rooms"] = sonos.discover()
+    except Exception as e:
+        return redirect(url_for("admin", msg=f"Couldn't search for speakers: {e}"))
+    save_config()
+    return redirect(url_for("admin", msg=f"Found {len(CFG['rooms'])} speakers." if CFG["rooms"] else "No speakers found."))
+
+
+@app.post("/admin/room")
+@admin_required
+def admin_room():
+    ip = request.form.get("room_ip")
+    room = next((r for r in CFG["rooms"] if r["ip"] == ip), None)
+    if room:
+        CFG["room_ip"], CFG["room_name"] = room["ip"], room["name"]
+        CFG["party_on"] = False
+        save_config()
+    return redirect(url_for("admin", msg=f"Party room: {room['name']}." if room else "Pick a speaker."))
+
+
+@app.post("/admin/party/start")
+@admin_required
+def admin_party_start():
+    if not (CFG["room_ip"] and CFG["playlist_id"]):
+        return redirect(url_for("admin", msg="Choose a playlist and a speaker first."))
+    try:
+        sonos.start_party(CFG["room_ip"], CFG["playlist_id"])
+    except Exception as e:
+        return redirect(url_for("admin", msg=f"The speaker didn't start: {e}"))
+    CFG["party_on"] = True
+    save_config()
+    LOCK.update(members=None, pos=1)
+    return redirect(url_for("admin", msg=f"Party started in {CFG['room_name']}! 🎉"))
+
+
+@app.post("/admin/party/resume")
+@admin_required
+def admin_party_resume():
+    """Turn party mode on without touching what's already in the speaker's queue."""
+    if not CFG["room_ip"]:
+        return redirect(url_for("admin", msg="Choose a speaker first."))
+    CFG["party_on"] = True
+    save_config()
+    LOCK.update(members=None)
+    return redirect(url_for("admin", msg="Party mode is on. New songs go straight to the speaker."))
+
+
+@app.post("/admin/party/stop")
+@admin_required
+def admin_party_stop():
+    CFG["party_on"] = False
+    save_config()
+    return redirect(url_for("admin", msg="Party mode off. Songs are only added to the playlist now."))
+
+
+@app.post("/admin/api/restart")
+@admin_required
+def admin_restart():
+    """Restart the jukebox app. Gunicorn starts a fresh copy within a few seconds."""
+    threading.Timer(1.0, lambda: os._exit(3)).start()
+    return jsonify(ok=True)
+
+
+@app.post("/admin/api/control")
+@admin_required
+def admin_control():
+    if not CFG["room_ip"]:
+        return jsonify(error="No speaker chosen"), 409
+    body = request.json or {}
+    try:
+        sonos.control(CFG["room_ip"], body.get("action"), body.get("value"))
+        return jsonify(ok=True, now=sonos.now_playing(CFG["room_ip"]))
+    except Exception as e:
+        return jsonify(error=str(e)), 502
+
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=PORT)

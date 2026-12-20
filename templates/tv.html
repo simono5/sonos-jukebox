@@ -1,0 +1,89 @@
+<!doctype html><html lang=en><head><meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1">
+<link rel=icon href="/static/icon.svg"><title>Jukebox · Party screen</title>
+<style>
+:root{--accent:#1ed760;--gold:#f5c451;--muted:rgba(255,255,255,.62)}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:#07080b;color:#fff;font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
+body.idle-mouse,body.idle-mouse *{cursor:none}
+#bg,#bg2{position:fixed;inset:-8%;background-size:cover;background-position:center;filter:blur(60px) saturate(1.5) brightness(.55);transition:opacity 1.5s;transform:scale(1.1)}
+#bg2{opacity:0}
+.shade{position:fixed;inset:0;background:radial-gradient(ellipse at 30% 40%,transparent,rgba(0,0,0,.55))}
+.stage{position:relative;height:100%;display:grid;grid-template-columns:1.25fr 1fr;gap:4vw;padding:5vh 4.5vw;align-items:center}
+.now{display:flex;flex-direction:column;justify-content:center;min-width:0}
+.art{width:min(38vw,56vh);aspect-ratio:1;border-radius:2.2vh;object-fit:cover;box-shadow:0 3vh 8vh rgba(0,0,0,.6);background:#222}
+.lbl{margin-top:4vh;font-size:1.7vh;letter-spacing:.3em;text-transform:uppercase;color:var(--accent);font-weight:800;display:flex;align-items:center;gap:1vh}
+.title{font-size:6vh;font-weight:900;line-height:1.05;margin-top:1.2vh;letter-spacing:-.02em;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.artist{font-size:3.2vh;color:#e6e9f0;margin-top:1vh;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.by{font-size:2.3vh;color:var(--gold);margin-top:1.4vh;min-height:3vh}
+.bar{height:.7vh;background:rgba(255,255,255,.18);border-radius:1vh;margin-top:3vh;overflow:hidden;width:min(38vw,56vh)}
+.bar i{display:block;height:100%;width:0;background:var(--accent);transition:width 1s linear}
+.times{display:flex;justify-content:space-between;width:min(38vw,56vh);font-size:1.7vh;color:var(--muted);margin-top:.8vh;font-variant-numeric:tabular-nums}
+.side{display:flex;flex-direction:column;height:100%;justify-content:center;gap:3vh;min-width:0}
+h2{font-size:1.8vh;letter-spacing:.3em;text-transform:uppercase;color:var(--muted);margin:0 0 1.2vh;font-weight:800}
+.q{display:flex;align-items:center;gap:1.6vh;padding:1.15vh 0;border-bottom:1px solid rgba(255,255,255,.08);animation:in .5s both}
+.q img{width:6.2vh;height:6.2vh;border-radius:.9vh;object-fit:cover;background:#222;flex:none}
+.q .n{font-size:2.1vh;color:var(--muted);width:3vh;text-align:right;flex:none;font-variant-numeric:tabular-nums}
+.q .m{min-width:0;flex:1}.q .t{font-size:2.35vh;font-weight:750;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.q .a{font-size:1.85vh;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.q .a b{color:var(--gold);font-weight:600}
+.q .v{font-size:2vh;color:var(--gold);font-weight:800;flex:none}
+@keyframes in{from{opacity:0;transform:translateX(2vh)}to{opacity:1;transform:none}}
+.join{display:flex;gap:2.4vh;align-items:center;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.12);border-radius:2.4vh;padding:2vh;backdrop-filter:blur(10px)}
+.join img{width:17vh;height:17vh;background:#fff;border-radius:1.4vh;padding:1vh;flex:none}
+.join .big{font-size:3.2vh;font-weight:900;line-height:1.1}.join .url{font-size:2vh;color:var(--accent);margin-top:1vh;word-break:break-all}
+.join .hint{font-size:1.7vh;color:var(--muted);margin-top:.8vh}
+.eq{display:inline-flex;gap:.35vh;align-items:flex-end;height:1.8vh}.eq b{width:.5vh;background:var(--accent);animation:eq .9s ease-in-out infinite}
+.eq b:nth-child(2){animation-delay:.2s}.eq b:nth-child(3){animation-delay:.4s}.paused .eq b{animation:none;height:.5vh}
+@keyframes eq{0%,100%{height:.5vh}50%{height:1.8vh}}
+.idle{font-size:5vh;font-weight:900}
+.toast{position:fixed;top:4vh;left:50%;transform:translate(-50%,-3vh);opacity:0;background:rgba(20,22,30,.92);border:1px solid rgba(255,255,255,.15);padding:1.6vh 3vh;border-radius:2vh;font-size:2.4vh;transition:all .5s}
+.toast.show{opacity:1;transform:translate(-50%,0)}.toast b{color:var(--gold)}
+@media (orientation:portrait){.stage{grid-template-columns:1fr;align-content:center}.art,.bar,.times{width:min(70vw,40vh)}}
+</style></head><body>
+<div id=bg></div><div id=bg2></div><div class=shade></div>
+<div class=stage>
+  <div class=now id=now><div class=idle>🎵 Jukebox</div></div>
+  <div class=side>
+    <div><h2>Up next</h2><div id=up></div></div>
+    <div class=join><img src="/qr.svg" alt="QR code"><div><div class=big>Scan to add songs</div><div class=url>{{ link }}</div><div class=hint>Vote 👍 to bump songs up the queue</div></div></div>
+  </div>
+</div>
+<div class=toast id=toast></div>
+<script>
+const $=s=>document.querySelector(s);
+function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function fmt(s){s=Math.max(0,Math.floor(s||0));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')}
+let base=null,lastTrack=null,lastArt=null,flip=false,seen=new Set(),first=true;
+function setBg(url){if(!url||url===lastArt)return;lastArt=url;const a=flip?$('#bg'):$('#bg2'),b=flip?$('#bg2'):$('#bg');
+  a.style.backgroundImage=`url('${url}')`;a.style.opacity=1;b.style.opacity=0;flip=!flip}
+function toast(h){const t=$('#toast');t.innerHTML=h;t.classList.add('show');clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove('show'),5000)}
+function tick(){if(!base||!base.dur)return;const p=Math.min(base.dur,base.pos+(base.playing?(Date.now()-base.at)/1000:0));
+  const b=$('#bar');if(b)b.style.width=(100*p/base.dur)+'%';const c=$('#cur');if(c)c.textContent=fmt(p)}
+setInterval(tick,1000);
+async function load(){let d;try{d=await (await fetch('/api/queue')).json()}catch(e){return}
+  let ups=[];
+  if(d.party&&d.now&&d.now.title){const n=d.now;
+    base={pos:n.position,dur:n.duration,at:Date.now(),playing:n.playing};
+    const key=n.title+'|'+n.artist;
+    if(key!==lastTrack){lastTrack=key;
+      $('#now').innerHTML=`<img class=art src="${esc(n.image)}" alt=""><div class="lbl${n.playing?'':' paused'}" id=lbl><span class=eq><b></b><b></b><b></b></span><span id=state></span></div>
+        <div class=title>${esc(n.title)}</div><div class=artist>${esc(n.artist)}</div><div class=by>${n.by?'🎧 added by '+esc(n.by):''}</div>
+        <div class=bar><i id=bar></i></div><div class=times><span id=cur>0:00</span><span>${fmt(n.duration)}</span></div>`;
+      setBg(n.image)}
+    $('#lbl').className='lbl'+(n.playing?'':' paused');$('#state').textContent=n.playing?'Now playing':'Paused';
+    ups=d.upcoming;
+  }else if(!d.party&&d.tracks){$('#now').innerHTML=`<div class=idle>🎵 ${esc(d.playlist_name||'Jukebox')}</div><div class=artist style="margin-top:2vh">The party starts soon. Scan the code to add your songs!</div>`;ups=d.tracks}
+  // only redraw "Up next" when it actually changes, and only animate the new songs
+  const top=ups.slice(0,6),sig=JSON.stringify(top.map(t=>[t.uri,t.votes,t.by]));
+  if(sig!==window._upSig){const before=window._upUris||new Set(),firstDraw=window._upSig===undefined;
+  window._upSig=sig;window._upUris=new Set(top.map(t=>t.uri));
+  $('#up').innerHTML=top.map((t,i)=>`<div class=q style="${firstDraw||!before.has(t.uri)?'animation-delay:'+(i*60)+'ms':'animation:none'}"><div class=n>${i+1}</div><img src="${esc(t.image)}" alt=""><div class=m><div class=t>${esc(t.name)}</div><div class=a>${t.by?'<b>'+esc(t.by)+'</b> · ':''}${esc(t.artists)}</div></div>${t.votes?`<div class=v>👍 ${t.votes}</div>`:''}</div>`).join('')||'<div class=a style="font-size:2.4vh;color:var(--muted)">Nothing queued yet. Scan the code and add something!</div>';}
+  if(d.alert&&d.alert.t!==window._alertT){if(window._alertT!==undefined||Date.now()/1000-d.alert.t<6)toast(esc(d.alert.msg));window._alertT=d.alert.t}
+  // announce new songs as they arrive
+  for(const t of ups){if(!seen.has(t.uri)){seen.add(t.uri);if(!first&&t.by)toast(`<b>${esc(t.by)}</b> added ${esc(t.name)}`)}}
+  first=false;tick()}
+load();setInterval(load,4000);
+// hide the mouse pointer after 3 seconds without movement; show it again when it moves
+let mouseT;function wake(){document.body.classList.remove('idle-mouse');clearTimeout(mouseT);mouseT=setTimeout(()=>document.body.classList.add('idle-mouse'),3000)}
+['mousemove','mousedown','wheel','touchstart'].forEach(e=>document.addEventListener(e,wake,{passive:true}));wake();
+</script></body></html>

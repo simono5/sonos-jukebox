@@ -1,0 +1,75 @@
+# 🎵 Sonos Jukebox
+
+A party jukebox for **Sonos** and **Spotify**, self-hosted on your home network.
+
+Guests scan a QR code and add songs from their phone's browser. They don't need an app or a Spotify account. Songs go straight into your Sonos queue, guests vote songs up, and a TV party screen shows what's playing.
+
+## What it does
+
+**For guests**
+- Search Spotify by song, artist or album as you type. Artist results show popular songs, albums, compilations and singles you can tap into.
+- Tap **Add**. The song goes straight into the Sonos queue.
+- **Up next** shows what's coming. Tap 👍 on songs you want, and songs with more votes play sooner.
+- Enter your name once, so everyone sees "added by Sarah". Remove your own songs if you change your mind.
+- Add it to your phone's home screen like an app.
+
+**For the host (admin)**
+- Play, pause, skip, ±15 seconds and volume from the jukebox page. Only the admin sees these.
+- **TV party screen** (`/tv`): now playing, up next and a QR code for guests to join. It pops up a message whenever someone adds a song.
+- **Party lock**: if a guest plays something else on the party speakers with Spotify, AirPlay or the Sonos app, the jukebox takes them back within seconds. It also keeps grouped speakers together.
+- Volume cap, family-friendly mode (blocks explicit songs), a per-person hourly limit, duplicate blocking and an optional guest PIN.
+- Every song added is also saved to a Spotify playlist, as a record of the night.
+
+## What you need
+
+- **Spotify Premium.** Spotify only lets Premium accounts use personal apps like this.
+- **A free Spotify developer app.** The admin page walks you through making one in about 5 minutes.
+- **Sonos speakers** on the same network as the server. Without Sonos it still works as a shared Spotify playlist.
+- A server that runs Docker, such as Unraid, a NAS or a Raspberry Pi. It must use **host networking** so it can find the Sonos speakers.
+
+This is for personal, non-commercial use, in line with Spotify's developer terms.
+
+## Install on Unraid
+
+1. Open the Unraid terminal and run this once to download the template:
+   ```
+   wget -O /boot/config/plugins/dockerMan/templates-user/my-sonos-jukebox.xml \
+     https://raw.githubusercontent.com/simono5/sonos-jukebox/main/unraid/sonos-jukebox.xml
+   ```
+2. Go to **Docker** → **Add Container**, choose **sonos-jukebox** from the template list, then press **Apply**.
+3. Click the jukebox icon in the Docker tab, then **WebUI**, and follow the setup below.
+
+## Install with Docker (anything else)
+
+```
+docker run -d --name sonos-jukebox --restart unless-stopped --network host \
+  -e PORT=8185 -v /path/to/jukebox-data:/data \
+  ghcr.io/simono5/sonos-jukebox:latest
+```
+
+## First-time setup
+
+Open `http://YOUR-SERVER-IP:8185/admin`.
+
+1. **Choose an admin PIN.**
+2. **Spotify:** follow the steps on the page to create a Spotify app at developer.spotify.com/dashboard. Use the redirect URI `http://127.0.0.1:8888/callback` and tick **Web API**. Paste in the Client ID and Client secret.
+3. **Log in to Spotify.** After approving, your browser lands on a page that "can't be reached". That's expected: copy that page's address and paste it back into the admin page.
+4. **Pick or create the playlist.**
+5. **Find your Sonos speakers**, choose the party room, and press **🎉 Start the party**. This replaces that room's queue with the playlist.
+6. Open `/tv` on a TV or laptop, and guests scan the QR code.
+
+To use several speakers, group them in the Sonos app first, then choose any speaker in the group as the party room.
+
+## Tips
+
+- **Guest Wi-Fi is the best protection.** Put guests on a separate guest network that can only reach the jukebox's address and port, so their phones can't see your speakers at all. The party lock covers you if you don't.
+- **If you want to play something else yourself,** turn off the party lock in Settings, or press **Stop party mode**.
+- **Your data stays at home.** Everything is stored in the `/data` folder on your own server. Nothing is sent anywhere except Spotify, using your own developer app.
+
+## Settings
+
+| Variable | Default | What it does |
+|---|---|---|
+| `PORT` | `8185` | Web port (host networking) |
+| `MARKET` | `GB` | Country for Spotify search results |
+| `ADMIN_PIN` | *(none)* | Optional: fix the admin PIN instead of choosing it on the page |

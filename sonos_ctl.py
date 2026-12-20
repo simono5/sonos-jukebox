@@ -1,0 +1,227 @@
+"""
+Talks to the Sonos speakers on the local network (needs the container to run
+with host networking so speaker discovery works).
+"""
+import re
+import socket
+import threading
+import time
+import urllib.parse
+
+import soco
+from soco.plugins.sharelink import ShareLinkPlugin
+
+_lock = threading.RLock()
+_cache = {}
+TRACK_RE = re.compile(r"spotify:track:([A-Za-z0-9]+)")
+
+
+def _cached(key, ttl, fn):
+    now = time.time()
+    hit = _cache.get(key)
+    if hit and now - hit[0] < ttl:
+        return hit[1]
+    val = fn()
+    _cache[key] = (now, val)
+    return val
+
+
+def invalidate():
+    _cache.clear()
+
+
+def track_id_from_uri(uri):
+    m = TRACK_RE.search(urllib.parse.unquote(uri or ""))
+    return m.group(1) if m else None
+
+
+def discover():
+    zones = soco.discover(timeout=3) or []
+    rooms = []
+    for z in zones:
+        try:
+            rooms.append({"name": z.player_name, "ip": z.ip_address})
+        except Exception:
+            pass
+    return sorted(rooms, key=lambda r: r["name"])
+
+
+def server_ip(near_ip):
+    """The address of this server as seen from the speaker's network."""
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect((near_ip, 1400))
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except OSError:
+        return None
+
+
+def _coord(ip):
+    return soco.SoCo(ip).group.coordinator
+
+
+def _secs(hms):
+    try:
+        h, m, s = (int(x) for x in (hms or "0:0:0").split(":"))
+        return h * 3600 + m * 60 + s
+    except ValueError:
+        return 0
+
+
+def _art(c, uri):
+    if not uri:
+        return ""
+    return uri if uri.startswith("http") else f"http://{c.ip_address}:1400{uri}"
+
+
+def now_playing(ip):
+    def fetch():
+        c = _coord(ip)
+        info = c.get_current_track_info()
+        state = c.get_current_transport_info().get("current_transport_state")
+        return {
+            "title": info.get("title") or "",
+            "artist": info.get("artist") or "",
+            "album": info.get("album") or "",
+            "art": _art(c, info.get("album_art")),
+            "position": _secs(info.get("position")),
+            "duration": _secs(info.get("duration")),
+            "queue_pos": int(info.get("playlist_position") or 0),  # 1-based
+            "track_id": track_id_from_uri(info.get("uri")),
+            "state": state,
+            "playing": state == "PLAYING",
+            "volume": c.group.volume,
+            "room": c.player_name,
+            "t": time.time(),
+        }
+    with _lock:
+        return _cached(("now", ip), 2, fetch)
+
+
+def queue(ip, around=None, ahead=150):
+    """Queue items from the current song onwards (plus a few before)."""
+    def fetch():
+        c = _coord(ip)
+        size = c.queue_size
+        start = max(0, (around or 1) - 1 - 5)
+        items = c.get_queue(start=start, max_items=min(ahead + 5, max(0, size - start))) if size else []
+        out = []
+        for i, it in enumerate(items):
+            res = it.resources[0].uri if getattr(it, "resources", None) else ""
+            out.append({
+                "index": start + i,  # 0-based
+                "title": it.title,
+                "artist": getattr(it, "creator", "") or "",
+                "art": _art(c, getattr(it, "album_art_uri", "")),
+                "track_id": track_id_from_uri(res),
+            })
+        return {"size": size, "items": out}
+    with _lock:
+        return _cached(("queue", ip, around), 3, fetch)
+
+
+def add(ip, track_uri):
+    with _lock:
+        pos = ShareLinkPlugin(_coord(ip)).add_share_link_to_queue(track_uri)
+        invalidate()
+        return pos  # 1-based position
+
+
+def _find(c, track_id, after_index=0):
+    size = c.queue_size
+    start = 0
+    while start < size:
+        items = c.get_queue(start=start, max_items=100)
+        for i, it in enumerate(items):
+            idx = start + i
+            res = it.resources[0].uri if getattr(it, "resources", None) else ""
+            if idx >= after_index and track_id_from_uri(res) == track_id:
+                return idx
+        start += 100
+    return None
+
+
+def remove(ip, track_id, after_index=0):
+    with _lock:
+        c = _coord(ip)
+        idx = _find(c, track_id, after_index)
+        if idx is not None:
+            c.remove_from_queue(idx)
+        invalidate()
+        return idx
+
+
+def move(ip, from_index, before_index):
+    """Move one queue item (0-based) so it sits before before_index (0-based)."""
+    with _lock:
+        c = _coord(ip)
+        c.avTransport.ReorderTracksInQueue([
+            ("InstanceID", 0), ("StartingIndex", from_index + 1), ("NumberOfTracks", 1),
+            ("InsertBefore", before_index + 1), ("UpdateID", 0)])
+        invalidate()
+
+
+def start_party(ip, playlist_id):
+    with _lock:
+        c = _coord(ip)
+        c.clear_queue()
+        ShareLinkPlugin(c).add_share_link_to_queue(f"spotify:playlist:{playlist_id}")
+        c.play_from_queue(0)
+        invalidate()
+
+
+def control(ip, action, value=None):
+    with _lock:
+        c = _coord(ip)
+        if action == "play":
+            c.play()
+        elif action == "pause":
+            c.pause()
+        elif action == "next":
+            c.next()
+        elif action == "previous":
+            c.previous()
+        elif action == "volume":
+            c.group.volume = max(0, min(100, int(value)))
+        elif action == "seek":  # jump forwards/backwards by `value` seconds
+            info = c.get_current_track_info()
+            dur = _secs(info.get("duration")) or 10 ** 6
+            pos = max(0, min(dur - 2, _secs(info.get("position")) + int(value)))
+            c.seek(f"{pos // 3600}:{pos % 3600 // 60:02d}:{pos % 60:02d}")
+        invalidate()
+
+
+# ---------- party lock ----------
+def media_uri(ip):
+    """What the room is playing from. The party queue looks like x-rincon-queue:..."""
+    return _coord(ip).avTransport.GetMediaInfo([("InstanceID", 0)]).get("CurrentURI", "") or ""
+
+
+def members(ip):
+    return {m.ip_address for m in _coord(ip).group.members if m.is_visible}
+
+
+def reclaim(ip, index):
+    """Take the room back to the party queue at the given song (0-based)."""
+    with _lock:
+        c = _coord(ip)
+        c.play_from_queue(max(0, index))
+        invalidate()
+
+
+def rejoin(ip, member_ip):
+    with _lock:
+        soco.SoCo(member_ip).join(_coord(ip))
+        invalidate()
+
+
+def cap_volume(ip, limit):
+    with _lock:
+        g = _coord(ip).group
+        if g.volume > limit:
+            g.volume = limit
+            invalidate()
+            return True
+    return False
