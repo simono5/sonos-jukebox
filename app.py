@@ -349,6 +349,8 @@ def party_state(me, upcoming_limit=100):
     np = sonos.now_playing(ip)
     q = sonos.queue(ip, around=np["queue_pos"])
     cur = np["queue_pos"] - 1
+    if np["state"] == "STOPPED":  # the music ran out: everything after the last song played is still to come
+        cur = LOCK["pos"] - 1
     upcoming = [decorate(dict(i), me) for i in q["items"] if i["index"] > cur][:upcoming_limit]
     now = decorate(dict(np), me)
     now["image"] = np["art"]
@@ -377,11 +379,19 @@ def watchdog():
     while True:
         time.sleep(3)
         try:
-            if not (party_on() and CFG["lock_on"]):
+            if not party_on():
                 LOCK["members"] = None
                 continue
             ip, now = CFG["room_ip"], time.time()
+            np = sonos.now_playing(ip)
             uri = sonos.media_uri(ip)
+            # remember where the party is up to (Sonos forgets once the queue runs out)
+            if uri.startswith("x-rincon-queue:") and np["queue_pos"] and \
+                    np["state"] in ("PLAYING", "PAUSED_PLAYBACK", "TRANSITIONING"):
+                LOCK["pos"] = np["queue_pos"]
+            if not CFG["lock_on"]:
+                LOCK["members"] = None
+                continue
             if not uri.startswith("x-rincon-queue:"):
                 # only step in when someone is actively playing something else,
                 # never start music on a speaker that's paused or stopped
@@ -389,9 +399,6 @@ def watchdog():
                     sonos.reclaim(ip, LOCK["pos"] - 1)
                     _lock_event("Nice try! 😄 The jukebox is in charge tonight.")
                 continue
-            np = sonos.now_playing(ip)
-            if np["queue_pos"]:
-                LOCK["pos"] = np["queue_pos"]
             mem = sonos.members(ip)
             if LOCK["members"] is None:
                 LOCK["members"] = set(mem)
@@ -631,7 +638,11 @@ def api_add():
     warning = None
     if party_on():
         try:
-            sonos.add(CFG["room_ip"], uri)
+            pos = sonos.add(CFG["room_ip"], uri)
+            # the music had run out: start playing the song that was just added
+            if pos and sonos.now_playing(CFG["room_ip"])["state"] == "STOPPED":
+                sonos.reclaim(CFG["room_ip"], int(pos) - 1)
+                LOCK["pos"] = int(pos)
         except Exception as e:
             app.logger.warning("sonos add: %s", e)
             warning = "Added to the playlist, but the speaker didn't answer."
@@ -972,7 +983,15 @@ def admin_control():
         return jsonify(error="No speaker chosen"), 409
     body = request.json or {}
     try:
-        sonos.control(CFG["room_ip"], body.get("action"), body.get("value"))
+        ip = CFG["room_ip"]
+        if body.get("action") == "play" and party_on() and sonos.now_playing(ip)["state"] == "STOPPED":
+            # the queue ran out: carry on after the last song that played, not from the top
+            size = sonos.queue(ip)["size"]
+            nxt = LOCK["pos"] if LOCK["pos"] < size else max(0, size - 1)
+            sonos.reclaim(ip, nxt)
+            LOCK["pos"] = nxt + 1
+            return jsonify(ok=True, now=sonos.now_playing(ip))
+        sonos.control(ip, body.get("action"), body.get("value"))
         return jsonify(ok=True, now=sonos.now_playing(CFG["room_ip"]))
     except Exception as e:
         return jsonify(error=str(e)), 502
