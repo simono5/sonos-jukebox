@@ -168,6 +168,7 @@ def start_party(ip, playlist_id):
         c = _coord(ip)
         c.clear_queue()
         ShareLinkPlugin(c).add_share_link_to_queue(f"spotify:playlist:{playlist_id}")
+        c.play_mode = "REPEAT_ALL"  # never go silent: start the queue again when it runs out
         c.play_from_queue(0)
         invalidate()
 
@@ -201,6 +202,16 @@ def media_uri(ip):
 
 def members(ip):
     return {m.ip_address for m in _coord(ip).group.members if m.is_visible}
+
+
+def keep_repeating(ip):
+    """Make sure the queue loops rather than stopping. Returns True if it had to change it."""
+    with _lock:
+        c = _coord(ip)
+        if c.play_mode != "REPEAT_ALL":
+            c.play_mode = "REPEAT_ALL"
+            return True
+    return False
 
 
 def reclaim(ip, index):

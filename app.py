@@ -364,7 +364,7 @@ def party_state(me, upcoming_limit=100):
 
 
 # ---------- party lock ----------
-LOCK = {"pos": 1, "members": None, "last_fix": 0, "count": 0, "event": None}
+LOCK = {"pos": 1, "size": 0, "loop_t": 0, "members": None, "last_fix": 0, "count": 0, "event": None}
 
 
 def _lock_event(msg):
@@ -388,7 +388,12 @@ def watchdog():
             # remember where the party is up to (Sonos forgets once the queue runs out)
             if uri.startswith("x-rincon-queue:") and np["queue_pos"] and \
                     np["state"] in ("PLAYING", "PAUSED_PLAYBACK", "TRANSITIONING"):
+                prev = LOCK["pos"]
+                if np["queue_pos"] == 1 and prev > 1 and prev >= LOCK.get("size", 0):
+                    LOCK["loop_t"] = now  # ran out and started again from the top
                 LOCK["pos"] = np["queue_pos"]
+                LOCK["size"] = sonos.queue(ip, around=np["queue_pos"])["size"]
+                sonos.keep_repeating(ip)
             if not CFG["lock_on"]:
                 LOCK["members"] = None
                 continue
@@ -638,11 +643,24 @@ def api_add():
     warning = None
     if party_on():
         try:
-            pos = sonos.add(CFG["room_ip"], uri)
-            # the music had run out: start playing the song that was just added
-            if pos and sonos.now_playing(CFG["room_ip"])["state"] == "STOPPED":
-                sonos.reclaim(CFG["room_ip"], int(pos) - 1)
+            ip = CFG["room_ip"]
+            pos = sonos.add(ip, uri)
+            np = sonos.now_playing(ip)
+            if pos and np["state"] == "STOPPED":
+                # the music had run out: start playing the song that was just added
+                sonos.reclaim(ip, int(pos) - 1)
                 LOCK["pos"] = int(pos)
+            elif pos and LOCK["loop_t"]:
+                # the playlist is going round again: new songs jump ahead of the
+                # repeats, queued behind any other new songs added since
+                new_idx, cur = int(pos) - 1, np["queue_pos"] - 1
+                items = sonos.queue(ip, around=np["queue_pos"])["items"]
+                fresh = sum(1 for i in items
+                            if cur < i["index"] != new_idx and i["track_id"]
+                            and META.get(f"spotify:track:{i['track_id']}", {}).get("t", 0) >= LOCK["loop_t"])
+                target = cur + 1 + fresh
+                if new_idx > target:
+                    sonos.move(ip, new_idx, target)
         except Exception as e:
             app.logger.warning("sonos add: %s", e)
             warning = "Added to the playlist, but the speaker didn't answer."
@@ -944,7 +962,7 @@ def admin_party_start():
         return redirect(url_for("admin", msg=f"The speaker didn't start: {e}"))
     CFG["party_on"] = True
     save_config()
-    LOCK.update(members=None, pos=1)
+    LOCK.update(members=None, pos=1, loop_t=0)
     return redirect(url_for("admin", msg=f"Party started in {CFG['room_name']}! 🎉"))
 
 
@@ -956,7 +974,11 @@ def admin_party_resume():
         return redirect(url_for("admin", msg="Choose a speaker first."))
     CFG["party_on"] = True
     save_config()
-    LOCK.update(members=None)
+    LOCK.update(members=None, loop_t=0)
+    try:
+        sonos.keep_repeating(CFG["room_ip"])
+    except Exception as e:
+        app.logger.warning("sonos repeat: %s", e)
     return redirect(url_for("admin", msg="Party mode is on. New songs go straight to the speaker."))
 
 
