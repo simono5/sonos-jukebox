@@ -1,0 +1,82 @@
+name: Build the Windows installer
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install Python packages
+        run: |
+          python -m pip install --upgrade pip
+          pip install flask==3.1.* requests==2.32.* "soco>=0.30" "qrcode>=7.4" waitress pystray pillow pyinstaller
+
+      - name: Work out the version
+        id: ver
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then v="${GITHUB_REF_NAME#v}"; else v="0.0.${GITHUB_RUN_NUMBER}"; fi
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      - name: Build the app
+        run: >
+          pyinstaller --noconfirm --clean --windowed --name SonosJukebox
+          --icon windows/icon.ico
+          --paths .
+          --hidden-import app --hidden-import sonos_ctl
+          --hidden-import pystray._win32
+          --collect-submodules soco --collect-data soco
+          --collect-submodules waitress
+          --add-data "templates;templates"
+          --add-data "static;static"
+          --add-data "windows/icon.ico;."
+          windows/jukebox_win.py
+
+      - name: Check the server starts
+        shell: pwsh
+        run: |
+          $env:DATA_DIR = "$env:RUNNER_TEMP\jukebox-test"
+          $p = Start-Process dist\SonosJukebox\SonosJukebox.exe -ArgumentList "--serve" -PassThru
+          $ok = $false
+          foreach ($i in 1..30) {
+            Start-Sleep 1
+            try { $r = Invoke-WebRequest http://127.0.0.1:8185/admin/login -UseBasicParsing; if ($r.StatusCode -eq 200) { $ok = $true; break } } catch {}
+          }
+          Stop-Process -Id $p.Id -Force
+          Get-Content "$env:DATA_DIR\jukebox.log" -ErrorAction SilentlyContinue
+          if (-not $ok) { throw "The jukebox server did not start" }
+          Write-Host "Server answered OK"
+
+      - name: Install Inno Setup
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
+
+      - name: Build the installer
+        run: '& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /DAppVersion=${{ steps.ver.outputs.version }} windows\installer.iss'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SonosJukebox-Setup
+          path: dist/SonosJukebox-Setup.exe
+
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/SonosJukebox-Setup.exe
+          body: |
+            **Windows:** download `SonosJukebox-Setup.exe` below and run it. Windows may say "Windows protected your PC" because the installer isn't code-signed: click **More info → Run anyway**.
+
+            **Unraid / Docker:** `ghcr.io/simono5/sonos-jukebox:latest` (see the README).

@@ -47,6 +47,15 @@ docker run -d --name sonos-jukebox --restart unless-stopped --network host \
   ghcr.io/simono5/sonos-jukebox:latest
 ```
 
+## Install on Windows
+
+1. Download **SonosJukebox-Setup.exe** from the [latest release](https://github.com/simono5/sonos-jukebox/releases/latest) and run it.
+   Windows may say "Windows protected your PC" because the installer isn't code-signed: click **More info → Run anyway**.
+2. The jukebox starts with a record icon in the system tray (bottom right) and opens the admin page. Right-click the icon for the jukebox address, the party screen, restart and quit.
+3. Keep the PC switched on and awake during the party. Settings are kept in `%LOCALAPPDATA%\SonosJukebox`.
+
+The installer adds a Windows Firewall rule (private networks only) so phones can reach the jukebox and it can find your speakers. If your network is set to "Public" in Windows, change it to "Private".
+
 ## First-time setup
 
 Open `http://YOUR-SERVER-IP:8185/admin`.
