@@ -20,6 +20,46 @@ import time
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from functools import wraps
+import socket
+
+# ---------- quick, forgiving address lookups ----------
+# Every Spotify call needs an internet address lookup. If the DNS server is
+# slow or drops a reply, each one can stall for seconds. Remember answers for
+# 5 minutes, refresh them in the background, and keep using the last good
+# answer if a lookup fails.
+_real_getaddrinfo = socket.getaddrinfo
+_dns = {}
+_dns_lock = threading.Lock()
+DNS_TTL = 300
+
+
+def _lookup(key):
+    res = _real_getaddrinfo(*key)
+    with _dns_lock:
+        _dns[key] = (time.time(), res)
+    return res
+
+
+def _cached_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
+    key = (host, port, family, type, proto, flags)
+    hit = _dns.get(key)
+    if hit:
+        if time.time() - hit[0] > DNS_TTL:
+            with _dns_lock:  # mark as refreshing so only one thread does it
+                _dns[key] = (time.time() - DNS_TTL + 30, hit[1])
+            threading.Thread(target=lambda: _safe_lookup(key), daemon=True).start()
+        return hit[1]
+    return _lookup(key)
+
+
+def _safe_lookup(key):
+    try:
+        _lookup(key)
+    except OSError:
+        pass  # keep the last good answer
+
+
+socket.getaddrinfo = _cached_getaddrinfo
 
 import qrcode
 import qrcode.image.svg
