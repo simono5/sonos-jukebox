@@ -214,11 +214,17 @@ def keep_repeating(ip):
     return False
 
 
-def reclaim(ip, index):
-    """Take the room back to the party queue at the given song (0-based)."""
+def reclaim(ip, index, seconds=0):
+    """Take the room back to the party queue at the given song (0-based),
+    picking up `seconds` into it rather than from the start."""
     with _lock:
         c = _coord(ip)
         c.play_from_queue(max(0, index))
+        if seconds > 3:
+            try:
+                c.seek(f"{seconds // 3600}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}")
+            except Exception:
+                pass
         invalidate()
 
 

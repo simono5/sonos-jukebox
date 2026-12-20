@@ -392,16 +392,20 @@ def watchdog():
                 if np["queue_pos"] == 1 and prev > 1 and prev >= LOCK.get("size", 0):
                     LOCK["loop_t"] = now  # ran out and started again from the top
                 LOCK["pos"] = np["queue_pos"]
+                LOCK["elapsed"] = (np["position"], now)
                 LOCK["size"] = sonos.queue(ip, around=np["queue_pos"])["size"]
                 sonos.keep_repeating(ip)
             if not CFG["lock_on"]:
                 LOCK["members"] = None
                 continue
+            if uri.startswith("x-sonos-htastream:"):
+                continue  # the TV is on: that's the household, not a guest, so leave it alone
             if not uri.startswith("x-rincon-queue:"):
                 # only step in when someone is actively playing something else,
                 # never start music on a speaker that's paused or stopped
                 if now - LOCK["last_fix"] > 5 and sonos.now_playing(ip)["playing"]:
-                    sonos.reclaim(ip, LOCK["pos"] - 1)
+                    secs, _ = LOCK.get("elapsed", (0, 0))
+                    sonos.reclaim(ip, LOCK["pos"] - 1, int(secs))
                     _lock_event("Nice try! 😄 The jukebox is in charge tonight.")
                 continue
             mem = sonos.members(ip)
