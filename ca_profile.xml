@@ -1,0 +1,6 @@
+<?xml version="1.0"?>
+<CommunityApplications>
+  <Profile>Sonos Jukebox by simono5: a self-hosted party jukebox for Sonos and Spotify. Guests scan a QR code and add songs from their phone browser, with voting, a TV party screen and a party lock that stops guests taking over your speakers. For help or to report a problem, open an issue on GitHub: https://github.com/simono5/sonos-jukebox/issues</Profile>
+  <Icon>https://raw.githubusercontent.com/simono5/sonos-jukebox/main/static/icon-180.png</Icon>
+  <WebPage>https://github.com/simono5/sonos-jukebox</WebPage>
+</CommunityApplications>
