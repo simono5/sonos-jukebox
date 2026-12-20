@@ -18,7 +18,6 @@
 {% elif not ready %}
   <div class="card pad" style="margin-top:16px">The jukebox isn't set up yet. Check back soon.</div>
 {% else %}
-  <div class="card pad" id=getapp style="display:none;margin-top:12px"><div class=row style="justify-content:space-between"><div><b>📲 Get the Jukebox app</b><br><small>One tap from your home screen next time.</small></div><div class=actions><button class=small onclick="showInstall()">How?</button><button class="ghost small" onclick="hideApp()">✕</button></div></div></div>
   <div id=np></div>
   {% if is_admin %}<div id=adminbar class="card pad" style="display:none">
     <div class=row style="justify-content:space-between;margin-bottom:8px"><small>🔐 Admin controls</small><a onclick="$('#amore').style.display=$('#amore').style.display?'':'none'" style="cursor:pointer"><small>More ▾</small></a></div>
@@ -50,11 +49,10 @@
 <p style="margin-top:40px;text-align:center"><small>{% if is_admin %}<a href="/tv">Party screen</a> · {% endif %}<a href="/admin">Admin</a></small></p>
 </div>
 
-<div class=sheet id=installsheet onclick="if(event.target.id==='installsheet')this.classList.remove('show')"><div class=box id=installbox></div></div>
 <div class=sheet id=sheet><div class=box>
-  <h3>What's your name?</h3><p class=sub>So everyone knows who picked the bangers. You only do this once.</p>
+  <h3>Your name (optional)</h3><p class=sub>Shows next to the songs you add. Leave it blank to stay anonymous.</p>
   <form id=nameform class=row><input id=nameinput maxlength=24 placeholder="e.g. Sarah" autocomplete=given-name><button>Save</button></form>
-  <p style="text-align:center;margin:14px 0 0"><a onclick="saveName('')">Skip</a></p>
+  <p style="text-align:center;margin:14px 0 0"><a onclick="$('#sheet').classList.remove('show')">Cancel</a> · <a onclick="saveName('')">Stay anonymous</a></p>
 </div></div>
 <div id=toast class=toast></div>
 
@@ -74,7 +72,7 @@ async function api(url,body){const r=await fetch(url,body?{method:'POST',headers
 
 /* ---------- name ---------- */
 function renderHello(){const h=$('#hello');if(!h)return;
-  h.innerHTML=myName?`Hi <b>${esc(myName)}</b><br><a onclick="askName()">change</a>`:`<a onclick="askName()">Set your name</a>`}
+  h.innerHTML=myName?`Hi <b>${esc(myName)}</b><br><a onclick="askName()">change</a>`:`<a onclick="askName()"><small>Add your name (optional)</small></a>`}
 function askName(cb){pendingAdd=cb||null;$('#nameinput').value=myName||'';$('#sheet').classList.add('show');setTimeout(()=>$('#nameinput').focus(),50)}
 async function saveName(n){const d=await api('/api/name',{name:n});myName=d.name||'';try{localStorage.setItem('asked','1')}catch(e){}
   $('#sheet').classList.remove('show');renderHello();if(pendingAdd){const f=pendingAdd;pendingAdd=null;f()}}
@@ -136,7 +134,6 @@ if(f){
 
 /* ---------- add / remove / vote ---------- */
 async function add(id,b){const t=T[id];
-  if(!myName&&!asked()){askName(()=>add(id,b));return}
   b.disabled=true;b.textContent='…';
   const d=await api('/api/add',{uri:t.uri,name:t.name,artists:t.artists,image:t.image,explicit:t.explicit});
   if(d.ok){added.add(t.uri);b.className='added small';b.textContent='Added ✓';toast(d.warning||('🎶 '+t.name+' is in the queue'));if(navigator.vibrate)navigator.vibrate(30);loadQueue()}
@@ -198,24 +195,6 @@ let alertT;
 async function loadQueue(){if(!$('#plist'))return;Q=await api('/api/queue');renderNow();
   if(Q.alert&&Q.alert.t!==alertT){if(alertT!==undefined)toast(Q.alert.msg);alertT=Q.alert.t}else if(!Q.alert&&alertT===undefined)alertT=null;
   if(view==='p'||!$('#pcount').textContent)renderQueue();else if(Q.party)$('#pcount').textContent=Q.upcoming_total?`(${Q.upcoming_total})`:'';else $('#pcount').textContent=Q.tracks&&Q.tracks.length?`(${Q.tracks.length})`:''}
-/* ---------- install as an app ---------- */
-let deferredPrompt=null;
-const standalone=window.matchMedia('(display-mode: standalone)').matches||navigator.standalone;
-const isIOS=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
-const isAndroid=/Android/.test(navigator.userAgent);
-window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();deferredPrompt=e;maybeShowApp()});
-function maybeShowApp(){let hidden=false;try{hidden=localStorage.getItem('appHidden')}catch(e){}
-  if(!standalone&&!hidden&&(isIOS||isAndroid||deferredPrompt)&&$('#getapp'))$('#getapp').style.display=''}
-function hideApp(){$('#getapp').style.display='none';try{localStorage.setItem('appHidden','1')}catch(e){}}
-async function showInstall(){
-  if(deferredPrompt){deferredPrompt.prompt();const r=await deferredPrompt.userChoice;deferredPrompt=null;if(r.outcome==='accepted')hideApp();return}
-  let h='<h3>📲 Add Jukebox to your home screen</h3>';
-  if(isIOS)h+=`<ol style="padding-left:20px;line-height:1.8"><li>Open this page in <b>Safari</b>.</li><li>Tap the <b>Share</b> button <svg width="16" height="20" viewBox="0 0 16 20" fill="none" stroke="#3b9cff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-3px"><path d="M8 13V2M4.5 5.5L8 2l3.5 3.5"/><path d="M5 8H3a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V9a1 1 0 0 0-1-1h-2"/></svg> (the square with an arrow, at the bottom).</li><li>Scroll down and tap <b>Add to Home Screen</b>.</li><li>Tap <b>Add</b>. Jukebox appears with your apps and opens full screen.</li></ol>`;
-  else if(isAndroid)h+=`<ol style="padding-left:20px;line-height:1.8"><li>Open this page in <b>Chrome</b>.</li><li>Tap the <b>⋮</b> menu (top right).</li><li>Tap <b>Add to Home screen</b> (or <b>Install app</b> if you see it).</li><li>Tap <b>Add</b>. Jukebox appears on your home screen.</li></ol>`;
-  else h+=`<p>Open this page on your phone and use your browser's <b>Add to Home Screen</b> option.</p>`;
-  h+='<button class=more onclick="$(\'#installsheet\').classList.remove(\'show\')">Got it</button>';
-  $('#installbox').innerHTML=h;$('#installsheet').classList.add('show')}
-maybeShowApp();
 
 if($('#plist')){renderHello();loadQueue();setInterval(()=>{if(!document.hidden)loadQueue()},5000);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)loadQueue()})}
