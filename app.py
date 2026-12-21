@@ -360,9 +360,9 @@ def party_state(me, upcoming_limit=100):
             np.update(title=song["title"], artist=song["artist"], art=song["art"], track_id=song["track_id"])
     upcoming = [decorate(dict(i), me) for i in q["items"] if i["index"] > cur][:upcoming_limit]
     now = decorate(dict(np), me)
-    now["image"] = np["art"]
+    now["art"] = now["image"] = art_link(np["art"])
     for i in upcoming:
-        i["image"] = i["art"]
+        i["art"] = i["image"] = art_link(i["art"])
         i["name"] = i["title"]
         i["artists"] = i["artist"]
     return {"party": True, "now": now, "upcoming": upcoming,
@@ -462,6 +462,58 @@ def tv():  # admin only: open it on the TV once, log in, and it stays logged in
         session["after_login"] = "/tv"
         return redirect(url_for("admin_login"))
     return render_template("tv.html", link=guest_link(), playlist_name=CFG["playlist_name"])
+
+
+# ---------- album art ----------
+# Sonos serves artwork from the speaker itself (port 1400). Devices on another
+# network (a TV on an IoT VLAN, say) often can't reach the speakers, so the
+# jukebox fetches the picture and passes it on.
+ART_CACHE = {}
+ART_LOCK = threading.Lock()
+
+
+def _art_allowed(url):
+    try:
+        u = urllib.parse.urlparse(url)
+    except ValueError:
+        return False
+    if u.scheme == "https" and (u.hostname or "").endswith(".scdn.co"):
+        return True  # Spotify's image servers
+    speakers = {r.get("ip") for r in CFG.get("rooms") or []} | {CFG.get("room_ip")}
+    return u.scheme == "http" and u.port == 1400 and u.hostname in speakers
+
+
+def art_link(url):
+    if url and url.startswith("http://") and _art_allowed(url):
+        return "/art?u=" + urllib.parse.quote(url, safe="")
+    return url or ""
+
+
+def _np_view(ip):
+    np = dict(sonos.now_playing(ip))
+    np["art"] = art_link(np["art"])
+    return np
+
+
+@app.get("/art")
+def art():
+    url = request.args.get("u", "")
+    if not _art_allowed(url):
+        return "", 404
+    hit = ART_CACHE.get(url)
+    if not hit:
+        try:
+            r = requests.get(url, timeout=5)
+        except requests.RequestException:
+            return "", 502
+        if r.status_code != 200 or not r.headers.get("Content-Type", "").startswith("image/"):
+            return "", 404
+        hit = (r.content, r.headers["Content-Type"])
+        with ART_LOCK:
+            if len(ART_CACHE) > 300:
+                ART_CACHE.clear()
+            ART_CACHE[url] = hit
+    return Response(hit[0], mimetype=hit[1], headers={"Cache-Control": "public, max-age=86400"})
 
 
 @app.get("/qr.svg")
@@ -1030,9 +1082,9 @@ def admin_control():
             nxt = LOCK["pos"] if LOCK["pos"] < size else max(0, size - 1)
             sonos.reclaim(ip, nxt)
             LOCK["pos"] = nxt + 1
-            return jsonify(ok=True, now=sonos.now_playing(ip))
+            return jsonify(ok=True, now=_np_view(ip))
         sonos.control(ip, body.get("action"), body.get("value"))
-        return jsonify(ok=True, now=sonos.now_playing(CFG["room_ip"]))
+        return jsonify(ok=True, now=_np_view(CFG["room_ip"]))
     except Exception as e:
         return jsonify(error=str(e)), 502
 
