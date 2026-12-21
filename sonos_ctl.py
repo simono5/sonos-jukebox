@@ -163,9 +163,11 @@ def move(ip, from_index, before_index):
         invalidate()
 
 
-def start_party(ip, playlist_id):
+def start_party(ip, playlist_id, volume=None):
     with _lock:
         c = _coord(ip)
+        if volume:
+            c.group.volume = max(1, min(100, int(volume)))  # set before the music starts
         c.clear_queue()
         ShareLinkPlugin(c).add_share_link_to_queue(f"spotify:playlist:{playlist_id}")
         c.play_mode = "REPEAT_ALL"  # never go silent: start the queue again when it runs out
@@ -235,6 +237,15 @@ def rejoin(ip, member_ip):
     with _lock:
         soco.SoCo(member_ip).join(_coord(ip))
         invalidate()
+
+
+def lower_volume(ip, level):
+    """Bring the room down to `level` if it's louder (never turns it up)."""
+    with _lock:
+        g = _coord(ip).group
+        if g.volume > level:
+            g.volume = level
+            invalidate()
 
 
 def cap_volume(ip, limit):

@@ -111,6 +111,7 @@ DEFAULTS = {
     "guest_url": "",
     "lock_on": True,
     "max_volume": 0,
+    "start_volume": 20,
 }
 
 
@@ -440,6 +441,13 @@ def recent_alert():
 
 
 # ---------- guest pages ----------
+def start_volume():
+    """Volume to start the music at (0 = leave it as it is), never above the cap."""
+    v = int(CFG.get("start_volume") or 0)
+    cap = int(CFG.get("max_volume") or 0)
+    return min(v, cap) if v and cap else v
+
+
 def guest_link():
     if CFG["guest_url"]:
         return CFG["guest_url"]
@@ -958,6 +966,10 @@ def admin_settings():
     except ValueError:
         pass
     url = (request.form.get("guest_url") or "").strip()
+    try:
+        CFG["start_volume"] = max(0, min(100, int(request.form.get("start_volume") or 0)))
+    except ValueError:
+        pass
     CFG["guest_url"] = url if url.startswith("http") or not url else "http://" + url
     save_config()
     search_cache.clear()
@@ -1020,7 +1032,7 @@ def admin_party_start():
     if not (CFG["room_ip"] and CFG["playlist_id"]):
         return redirect(url_for("admin", msg="Choose a playlist and a speaker first."))
     try:
-        sonos.start_party(CFG["room_ip"], CFG["playlist_id"])
+        sonos.start_party(CFG["room_ip"], CFG["playlist_id"], start_volume())
     except Exception as e:
         return redirect(url_for("admin", msg=f"The speaker didn't start: {e}"))
     CFG["party_on"] = True
@@ -1073,6 +1085,8 @@ def admin_control():
                 not sonos.media_uri(ip).startswith("x-rincon-queue:"):
             # the TV (or something else) is on: Play switches the room back to the party
             if body.get("action") == "play":
+                if start_volume():  # TV volume is usually set much higher than music needs
+                    sonos.lower_volume(ip, start_volume())
                 secs, _ = LOCK.get("elapsed", (0, 0))
                 sonos.reclaim(ip, LOCK["pos"] - 1, int(secs))
             return jsonify(ok=True, now=party_state(None)["now"])
