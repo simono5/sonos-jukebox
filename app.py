@@ -347,10 +347,17 @@ def decorate(item, me):
 def party_state(me, upcoming_limit=100):
     ip = CFG["room_ip"]
     np = sonos.now_playing(ip)
+    on_queue = sonos.media_uri(ip).startswith("x-rincon-queue:")
+    if not on_queue:  # TV or something else is on: show the party as paused where it got to
+        np = dict(np, playing=False, state="OTHER", queue_pos=LOCK["pos"], position=LOCK.get("elapsed", (0, 0))[0])
     q = sonos.queue(ip, around=np["queue_pos"])
     cur = np["queue_pos"] - 1
     if np["state"] == "STOPPED":  # the music ran out: everything after the last song played is still to come
         cur = LOCK["pos"] - 1
+    if not on_queue:
+        song = next((i for i in q["items"] if i["index"] == cur), None)
+        if song:
+            np.update(title=song["title"], artist=song["artist"], art=song["art"], track_id=song["track_id"])
     upcoming = [decorate(dict(i), me) for i in q["items"] if i["index"] > cur][:upcoming_limit]
     now = decorate(dict(np), me)
     now["image"] = np["art"]
@@ -1010,6 +1017,13 @@ def admin_control():
     body = request.json or {}
     try:
         ip = CFG["room_ip"]
+        if body.get("action") in ("play", "pause") and party_on() and \
+                not sonos.media_uri(ip).startswith("x-rincon-queue:"):
+            # the TV (or something else) is on: Play switches the room back to the party
+            if body.get("action") == "play":
+                secs, _ = LOCK.get("elapsed", (0, 0))
+                sonos.reclaim(ip, LOCK["pos"] - 1, int(secs))
+            return jsonify(ok=True, now=party_state(None)["now"])
         if body.get("action") == "play" and party_on() and sonos.now_playing(ip)["state"] == "STOPPED":
             # the queue ran out: carry on after the last song that played, not from the top
             size = sonos.queue(ip)["size"]

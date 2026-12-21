@@ -197,7 +197,10 @@ def control(ip, action, value=None):
 # ---------- party lock ----------
 def media_uri(ip):
     """What the room is playing from. The party queue looks like x-rincon-queue:..."""
-    return _coord(ip).avTransport.GetMediaInfo([("InstanceID", 0)]).get("CurrentURI", "") or ""
+    def fetch():
+        return _coord(ip).avTransport.GetMediaInfo([("InstanceID", 0)]).get("CurrentURI", "") or ""
+    with _lock:
+        return _cached(("uri", ip), 2, fetch)
 
 
 def members(ip):
