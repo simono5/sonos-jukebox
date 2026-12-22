@@ -60,14 +60,14 @@ h2{font-size:1.8vh;letter-spacing:.3em;text-transform:uppercase;color:var(--mute
 <div class=toast id=toast></div>
 <script src="/static/report.js"></script>
 <script src="/static/themes.js?v=4"></script>
-<script src="/static/bubble.js?v=2"></script>
+<script src="/static/bubble.js?v=3"></script>
 <script>Theme.apply({{ theme|tojson }})</script>
 <script>
 const $=s=>document.querySelector(s);
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function fmt(s){s=Math.max(0,Math.floor(s||0));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')}
 let base=null,lastTrack=null,lastArt=null,flip=false,seen=new Set(),first=true;
-function setBg(url){if(!url||url===lastArt)return;lastArt=url;const a=flip?$('#bg'):$('#bg2'),b=flip?$('#bg2'):$('#bg');
+function setBg(url){if(!url||url===lastArt)return;lastArt=url;if(bub)bub.tint(url);const a=flip?$('#bg'):$('#bg2'),b=flip?$('#bg2'):$('#bg');
   a.style.backgroundImage=`url('${url}')`;a.style.opacity=1;b.style.opacity=0;flip=!flip}
 function toast(h){const t=$('#toast');t.innerHTML=h;t.classList.add('show');clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove('show'),5000)}
 function tick(){if(!base||!base.dur)return;const p=Math.min(base.dur,base.pos+(base.playing?(Date.now()-base.at)/1000:0));
@@ -77,7 +77,7 @@ setInterval(tick,1000);
 let bub=null,bubKey='',trialT=0;
 function message(key,text,by,playing=true){if(trialT)return;if(key===bubKey){if(bub)bub.speed=playing?1:.12;return}
   bubKey=key;if(bub){bub.stop();bub=null}if(!key)return;show(text,by)}
-function show(text,by){bub=new Bubble($('#bubbles'),{still:!Theme.moving(),corner:()=>Theme.celebrate(5)});bub.set(text,by);bub.reveal()}
+function show(text,by){bub=new Bubble($('#bubbles'),{still:!Theme.moving(),art:lastArt,corner:()=>Theme.celebrate(5)});bub.set(text,by);bub.reveal()}
 function trial(t){if(!t||t.t===trialT)return;clearTimeout(window._tt);trialT=t.t;if(bub)bub.stop();show(t.msg,t.by);
   window._tt=setTimeout(()=>{trialT=0;if(bub)bub.stop();bub=null;bubKey='';load()},30000)}
 let lastTrial=null;

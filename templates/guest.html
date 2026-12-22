@@ -3,7 +3,7 @@
 <meta name=theme-color content="#0d0f14"><meta name=apple-mobile-web-app-capable content=yes>
 <meta name=apple-mobile-web-app-status-bar-style content=black-translucent>
 <link rel=manifest href="/manifest.webmanifest"><link rel=icon href="/static/icon.svg"><link rel=apple-touch-icon href="/static/icon-180.png"><meta name=apple-mobile-web-app-title content=Jukebox>
-<title>Jukebox</title><link rel=stylesheet href="/static/style.css?v=6"></head><body>
+<title>Jukebox</title><link rel=stylesheet href="/static/style.css?v=7"></head><body>
 <div class=wrap>
   <div class=top>
     <div><h1><span id=logo>🎵</span> Jukebox</h1><p class=sub id=subtitle style="margin:0">{% if playlist_name %}Adding to <b>{{ playlist_name }}</b>{% endif %}</p></div>
@@ -63,7 +63,7 @@
   <button type=button class=x onclick="closeMsg()" aria-label="Close">✕</button>
   <h3 id=mtitle>Leave a comment on the TV</h3>
   <p class=sub id=mfor></p>
-  <div class=mtv id=mtv aria-hidden=true><div class=mtvtxt><i></i><i></i><i></i></div></div>
+  <div class=mtv id=mtv aria-hidden=true><div class=mbg id=mbg></div><div class=mtvtxt id=mart><i></i><i></i><i></i></div></div>
   <div class=chips id=mchips></div>
   <div class=mfield><textarea id=mtext rows=2 maxlength=80 placeholder="Say something to the room…" enterkeyhint=done aria-label="Your comment"></textarea><span id=mleft aria-live=polite></span></div>
   <label class=mfrom><span>From</span><input id=mname maxlength=24 placeholder="Your name (optional)" autocomplete=given-name></label>
@@ -75,7 +75,7 @@
 
 <script src="/static/report.js"></script>
 <script src="/static/themes.js?v=4"></script>
-<script src="/static/bubble.js?v=2"></script>
+<script src="/static/bubble.js?v=3"></script>
 <script>Theme.apply({{ theme|tojson }})</script>
 <script>
 const IS_ADMIN = {{ 'true' if is_admin else 'false' }};
@@ -211,9 +211,10 @@ function openMsg(t){if(!t)return;msgSong=t;msgBack=document.activeElement;hideSn
   const now=Q&&Q.now&&Q.now.uri===t.uri;
   $('#mfor').innerHTML=`It bounces around the TV ${now?'while':'when'} <b>${esc(t.name||t.title)}</b> ${now?'is on':'plays'}.`;
   const g=Theme.greet&&Theme.greet();$('#mchips').innerHTML=(g?[g]:[]).concat(QUICK).map(q=>`<button type=button class="ghost small">${esc(q)}</button>`).join('');
+  const cover=t.image?`url('${encodeURI(t.image).replace(/'/g,'%27')}')`:'';$('#mbg').style.backgroundImage=$('#mart').style.backgroundImage=cover;
   $('#mtext').value=t.msg||'';$('#mname').value=myName||'';$('#mdel').style.display=t.msg?'':'none';$('#msend').disabled=false;
   $('#msheet').classList.add('show');document.body.style.overflow='hidden';
-  setTimeout(()=>{if(msgBub)msgBub.stop();msgBub=new Bubble($('#mtv'),{still:matchMedia('(prefers-reduced-motion: reduce)').matches});drawMsg();msgBub.start();if(msgBub.o.still)msgBub.centre()},260);
+  setTimeout(()=>{if(msgBub)msgBub.stop();msgBub=new Bubble($('#mtv'),{still:matchMedia('(prefers-reduced-motion: reduce)').matches,art:t.image});drawMsg();msgBub.start();if(msgBub.o.still)msgBub.centre()},260);
   if(matchMedia('(hover:hover)').matches)setTimeout(()=>$('#mtext').focus(),60)}
 function drawMsg(){const v=$('#mtext').value.trim(),left=80-[...$('#mtext').value].length;
   if(msgBub)msgBub.set(v||'Your comment here',$('#mname').value.trim());

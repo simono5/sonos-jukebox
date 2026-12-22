@@ -22,7 +22,7 @@ It runs on your own Unraid server, NAS, Raspberry Pi or Windows PC, using Spotif
 - Search songs, artists and albums, and see what's **playing soon** so nobody asks for the same thing twice.
 - Tap **👍 Bump** to vote a song up the queue. The most votes plays first.
 - Send **emoji reactions** that float up the TV.
-- Leave a **comment** with your song. When it plays, the comment gets its moment on the TV, then bounces around the screen with your name on it.
+- Leave a **comment** with your song. When it plays, the comment gets its moment on the TV, then bounces around the screen with your name on it. It dresses up for the season (snow and fairy lights at Christmas, slime at Halloween) and takes its colour from the album cover.
 - See the **party recap**: a chart of the crowd's favourite songs, ranked by emoji and votes, with an **Again** button to ask for them once more.
 
 **For the host**
