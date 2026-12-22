@@ -76,7 +76,7 @@ import jukebox_log
 import sonos_ctl as sonos
 from jukebox_log import clean, log
 
-VERSION = "1.3"
+VERSION = "1.3.1"
 
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
 PORT = int(os.environ.get("PORT", 8185))
@@ -219,6 +219,10 @@ def log_response(resp):
 def crashed(e):
     if isinstance(e, HTTPException):
         return e
+    if isinstance(e, SpotifyBusy):
+        if "/api/" in request.path:
+            return jsonify(error=busy_message(e.area)), 503
+        return Response(busy_message(e.area), status=503, mimetype="text/plain")
     log.exception("%s %s crashed for %s: %s", request.method, request.path, who(), e)
     msg = "Something went wrong. The details are in the jukebox log."
     if isinstance(e, requests.RequestException):
@@ -317,6 +321,38 @@ def access_token():
         return CFG["access_token"]
 
 
+class SpotifyBusy(Exception):
+    """Spotify has told us to stop asking for a while."""
+
+    def __init__(self, area):
+        super().__init__(area)
+        self.area = area
+
+
+# Spotify limits playlists and searching separately: one can be blocked while the other works
+BUSY = {"playlist": 0, "search": 0}
+
+
+def area_of(path):
+    return "search" if path.startswith(("/search", "/artists", "/albums", "/tracks")) else "playlist"
+
+
+def spotify_busy(area):
+    return time.time() < BUSY[area]
+
+
+def busy_message(area):
+    return "Spotify has asked the jukebox to slow down. " + \
+        ("Searching" if area == "search" else "The playlist") + " should work again after " + \
+        time.strftime("%H:%M", time.localtime(BUSY[area] + 60)) + "."
+
+
+def _busy_response():
+    r = requests.Response()
+    r.status_code = 429
+    return r
+
+
 def _spotify(method, path, **kw):
     headers = {"Authorization": f"Bearer {access_token()}"}
     t0 = time.time()
@@ -331,6 +367,8 @@ def _spotify(method, path, **kw):
 
 
 def sp(method, path, **kw):
+    if spotify_busy(area_of(path)):
+        return _busy_response()  # asking again would be refused, and could make the wait longer
     r = _spotify(method, path, **kw)
     if r.status_code == 401:
         CFG["expires_at"] = 0
@@ -341,14 +379,36 @@ def sp(method, path, **kw):
         except (ValueError, KeyError, TypeError):
             why = r.text
         wait = r.headers.get("Retry-After")
+        if r.status_code == 429:
+            area = area_of(path)
+            try:
+                BUSY[area] = max(BUSY[area], time.time() + max(1, int(wait or 30)))
+            except ValueError:
+                BUSY[area] = max(BUSY[area], time.time() + 30)
         log.warning("Spotify %s %s: error %s %s%s", method, path, r.status_code, clean(why, 200),
                     f" (asked us to wait {wait} seconds)" if wait else "")
     return r
 
 
+get_cache = {}  # (path, params) -> (time, answer)
+
+
 def _get(path, **params):
+    """Look something up in Spotify's catalogue. Answers are kept for an hour, so popular searches cost nothing."""
+    key = (path, tuple(sorted(params.items())))
+    hit = get_cache.get(key)
+    if hit and time.time() - hit[0] < 3600:
+        return hit[1]
     r = sp("GET", path, params=params)
-    return r.json() if r.status_code == 200 else {}
+    if r.status_code == 429:
+        raise SpotifyBusy(area_of(path))
+    if r.status_code != 200:
+        return {}
+    data = r.json()
+    if len(get_cache) > 2000:
+        get_cache.clear()
+    get_cache[key] = (time.time(), data)
+    return data
 
 
 def _search(q, types, offset=0):
@@ -420,12 +480,41 @@ def _tracks_from(data):
     return [track_summary(t) for t in (data.get("tracks") or {}).get("items", []) if t]
 
 
+# Every open page asks for the playlist every few seconds, so they all share one copy.
+PLAYLIST = {"id": None, "t": 0, "tracks": None}
+PLAYLIST_KEEP = 60  # seconds; changes made through the jukebox show straight away
+playlist_lock = threading.Lock()
+
+
+def playlist_changed():
+    PLAYLIST["t"] = 0
+
+
 def playlist_tracks():
+    with playlist_lock:
+        pid = CFG["playlist_id"]
+        if PLAYLIST["id"] != pid:
+            PLAYLIST.update(id=pid, t=0, tracks=None)
+        if time.time() - PLAYLIST["t"] > PLAYLIST_KEEP:
+            fresh = _fetch_playlist(pid)
+            if fresh is not None:
+                PLAYLIST["tracks"] = fresh
+            if fresh is not None or not spotify_busy("playlist"):
+                PLAYLIST["t"] = time.time()
+        if PLAYLIST["tracks"] is None:
+            if spotify_busy("playlist"):
+                raise SpotifyBusy("playlist")
+            return []
+        return [dict(t) for t in PLAYLIST["tracks"]]
+
+
+def _fetch_playlist(pid):
+    """The whole playlist, or None if Spotify wouldn't say."""
     out, offset = [], 0
-    while CFG["playlist_id"] and offset < 500:
-        r = sp("GET", f"/playlists/{CFG['playlist_id']}/items", params={"limit": 50, "offset": offset})
+    while pid and offset < 500:
+        r = sp("GET", f"/playlists/{pid}/items", params={"limit": 50, "offset": offset})
         if r.status_code != 200:
-            break
+            return None
         data = r.json()
         for entry in data.get("items", []):
             t = entry.get("item") or entry.get("track")
@@ -440,7 +529,10 @@ def playlist_tracks():
 def is_explicit(uri, claimed):
     """Check with Spotify when we can; fall back to what the page told us."""
     tid = uri.split(":")[-1]
-    data = _get("/tracks", ids=tid, market=MARKET)
+    try:
+        data = _get("/tracks", ids=tid, market=MARKET)
+    except SpotifyBusy:
+        data = {}
     tracks = data.get("tracks") or []
     if tracks and tracks[0]:
         return bool(tracks[0].get("explicit"))
@@ -697,6 +789,8 @@ def api_queue():  # read-only, so the TV screen works even with a guest PIN
         tracks = [decorate(t, me) for t in playlist_tracks()]
     except NotConnected as e:
         return jsonify(error=str(e)), 503
+    except SpotifyBusy:
+        return jsonify(error=busy_message("playlist")), 503
     return jsonify(party=False, tracks=tracks, playlist_name=CFG["playlist_name"])
 
 
@@ -712,7 +806,7 @@ def api_search():
         return jsonify(hit[1])
 
     jobs = [pool.submit(_search, q, "artist,album,track", 0)] + \
-           [pool.submit(_search, q, "track", o) for o in (10, 20, 30)]
+           [pool.submit(_search, q, "track", o) for o in (10,)]
     first, *more = [j.result() for j in jobs]
     if not first:
         return jsonify(error="Search failed. Try again."), 502
@@ -728,10 +822,10 @@ def api_search():
         # own songs instead: Spotify ranks the popular ones first.
         aq = f'artist:"{top["name"]}"'
         base = f"/artists/{top['id']}/albums"
-        pj = [pool.submit(_search, aq, "track", o) for o in (0, 10, 20)]
-        aj = [pool.submit(_get, base, include_groups="album", limit=10, offset=o, market=MARKET) for o in (0, 10, 20)]
-        cj = [pool.submit(_get, base, include_groups="compilation", limit=10, offset=o, market=MARKET) for o in (0, 10)]
-        sj = [pool.submit(_get, base, include_groups="single", limit=10, offset=o, market=MARKET) for o in (0, 10)]
+        pj = [pool.submit(_search, aq, "track", o) for o in (0, 10)]
+        aj = [pool.submit(_get, base, include_groups="album", limit=10, offset=o, market=MARKET) for o in (0, 10)]
+        cj = [pool.submit(_get, base, include_groups="compilation", limit=10, offset=o, market=MARKET) for o in (0,)]
+        sj = [pool.submit(_get, base, include_groups="single", limit=10, offset=o, market=MARKET) for o in (0,)]
         pop = [t for j in pj for t in (j.result().get("tracks") or {}).get("items", [])
                if t and any(a["id"] == top["id"] for a in t.get("artists", []))]
         popular = _dedupe([track_summary(t) for t in pop])[:20]
@@ -755,7 +849,7 @@ def api_search():
     seen = {(_norm(t["name"]), _norm(t["artists"])) for t in popular}
     result = dict(artist=artist, popular=popular, albums=unique(album_items),
                   compilations=unique(comp_items), singles=unique(single_items),
-                  songs=_dedupe(songs, seen), next_offset=40)
+                  songs=_dedupe(songs, seen), next_offset=20)
     if len(search_cache) > 300:
         search_cache.clear()
     search_cache[key] = (time.time(), result)
@@ -767,9 +861,9 @@ def api_search():
 def api_more_songs():
     q = (request.args.get("q") or "").strip()[:100]
     try:
-        offset = max(0, min(int(request.args.get("offset", 40)), 900))
+        offset = max(0, min(int(request.args.get("offset", 20)), 900))
     except ValueError:
-        offset = 40
+        offset = 20
     pages = [pool.submit(_search, q, "track", offset + i * 10) for i in range(3)]
     songs = [t for p in pages for t in _tracks_from(p.result())]
     return jsonify(songs=songs, next_offset=offset + 30 if songs else None)
@@ -804,6 +898,8 @@ def api_ask():
     hit = ask_cache.get(key)
     if hit and now - hit[0] < 3600:
         return jsonify(q=q, songs=hit[1])
+    if spotify_busy("search"):
+        raise SpotifyBusy("search")  # no point paying for ideas we can't look up
     with ask_lock:
         stamps = [t for t in ask_times.get(ip, []) if now - t < 3600]
         if len(stamps) >= ASKS_PER_HOUR:
@@ -889,10 +985,13 @@ def api_add():
         return jsonify(error="That song is already on the playlist."), 409
 
     r = sp("POST", f"/playlists/{CFG['playlist_id']}/items", json={"uris": [uri]})
-    if r.status_code not in (200, 201):
-        return jsonify(error=f"Couldn't add it ({r.status_code})."), 502
-
     warning = None
+    saved = r.status_code in (200, 201)
+    playlist_changed()
+    if not saved and not (r.status_code == 429 and party_on()):
+        return jsonify(error=busy_message("playlist") if r.status_code == 429 else f"Couldn't add it ({r.status_code})."), 502
+    if not saved:  # the speaker has its own line to Spotify, so the party carries on
+        warning = "It's in the queue, but Spotify is busy so it isn't saved to the playlist."
     if party_on():
         try:
             ip = CFG["room_ip"]
@@ -904,6 +1003,8 @@ def api_add():
                 LOCK["pos"] = int(pos)
         except Exception as e:
             log.warning("sonos add: %s", e)
+            if not saved:
+                return jsonify(error="Couldn't add it: Spotify is busy and the speaker didn't answer."), 502
             warning = "Added to the playlist, but the speaker didn't answer."
 
     stamps.append(now)
@@ -919,6 +1020,7 @@ def api_add():
 
 def remove_everywhere(uri):
     r = sp("DELETE", f"/playlists/{CFG['playlist_id']}/items", json={"items": [{"uri": uri}]})
+    playlist_changed()
     if party_on():
         try:
             cur = sonos.now_playing(CFG["room_ip"])["queue_pos"]
@@ -1045,12 +1147,16 @@ def admin():
     if connected:
         try:
             r = sp("GET", "/me/playlists", params={"limit": 50})
+            if r.status_code == 429:
+                error = busy_message("playlist")
             if r.status_code == 200:
                 playlists = [p for p in r.json().get("items", [])
                              if p and (p.get("owner") or {}).get("id") == CFG.get("spotify_user")]
             tracks = [decorate(t, None) for t in playlist_tracks()]
         except NotConnected as e:
             error, connected = str(e), False
+        except SpotifyBusy:
+            error = busy_message("playlist")
     return render_template("admin.html", cfg=CFG, connected=connected, playlists=playlists,
                            tracks=tracks, error=error, setup_ok=bool(CFG["client_id"] and CFG["client_secret"]),
                            redirect_uri=REDIRECT_URI, msg=request.args.get("msg"),
@@ -1188,6 +1294,7 @@ def admin_remove():
 @admin_required
 def admin_clear():
     r = sp("PUT", f"/playlists/{CFG['playlist_id']}/items", json={"uris": []})
+    playlist_changed()
     recent_adds.clear()
     if r.status_code in (200, 201):
         with meta_lock:

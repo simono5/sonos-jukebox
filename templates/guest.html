@@ -168,7 +168,7 @@ if(f){
   f.onsubmit=e=>{e.preventDefault();clearTimeout(typing);const q=$('#q').value.trim();if(q){$('#q').blur();search(q)}};
   $('#q').addEventListener('input',e=>{clearTimeout(typing);const q=e.target.value.trim();
     if(!q){searchSeq++;$('#results').innerHTML='';renderAsk('');return}
-    if(q.length>=2)typing=setTimeout(()=>search(q),550)});
+    if(q.length>=2)typing=setTimeout(()=>search(q),800)});
 }
 
 /* ---------- add / remove / vote ---------- */
