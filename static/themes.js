@@ -168,5 +168,5 @@ document.addEventListener('click',e=>{const c=e.target.closest&&e.target.closest
 function celebrate(secs){if(!layer){layer=el('div','tdeco');layer.style.zIndex=7;document.body.appendChild(layer);
     if(!document.querySelector('#themecss')){const s=document.createElement('style');s.id='themecss';s.textContent=css;document.head.appendChild(s)}}
   const show=layer,up=()=>{const keep=layer;layer=layer||show;firework(true);layer=keep};up();const t=setInterval(up,450);setTimeout(()=>clearInterval(t),secs*1000)}
-window.Theme={moving:()=>!matchMedia('(prefers-reduced-motion: reduce)').matches&&motion,greet:()=>cur?THEMES[cur.name].greet:null,celebrate,apply,burst,passBy:()=>{if(cur)passBy(pick(THEMES[cur.name].chars))},ideas:()=>cur?THEMES[cur.name].ideas:null,pic,all:THEMES};
+window.Theme={moving:()=>motion,greet:()=>cur?THEMES[cur.name].greet:null,celebrate,apply,burst,passBy:()=>{if(cur)passBy(pick(THEMES[cur.name].chars))},ideas:()=>cur?THEMES[cur.name].ideas:null,pic,all:THEMES};
 })();

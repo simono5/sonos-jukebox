@@ -79,7 +79,7 @@ import party
 import sonos_ctl as sonos
 from jukebox_log import clean, log
 
-VERSION = "1.6"
+VERSION = "1.6.1"
 
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
 PORT = int(os.environ.get("PORT", 8185))
@@ -256,6 +256,7 @@ def log_response(resp):
             log.info("slow: %s %s took %.1f seconds", request.method, path, took)
     except Exception:
         log.exception("couldn't log a response")
+    resp.headers["X-Jukebox"] = VERSION  # open pages reload themselves when this changes (report.js)
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     resp.headers.setdefault("Referrer-Policy", "same-origin")
     return resp
@@ -1129,6 +1130,7 @@ def tv():  # admin only: open it on the TV once, log in, and it stays logged in
     if not is_admin():
         session["after_login"] = "/tv"
         return redirect(url_for("admin_login"))
+    log.info("TV screen opened by %s", who())
     return render_template("tv.html", link=guest_link(), theme=theme_now(), playlist_name=CFG["playlist_name"])
 
 

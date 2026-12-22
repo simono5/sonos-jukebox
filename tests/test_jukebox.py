@@ -452,3 +452,9 @@ def test_voting_says_where_the_song_ended_up(w):
     w.fresh()
     r = w.phone().post("/api/vote", json={"uri": T[6]}).get_json()
     assert (r["moved"], r["place"]) == (False, 1)
+
+
+def test_every_answer_carries_the_version(w):
+    """Open pages compare this and reload themselves after an update."""
+    for url in ("/", "/api/queue", "/api/pulse"):
+        assert w.phone().get(url).headers["X-Jukebox"] == w.app.VERSION

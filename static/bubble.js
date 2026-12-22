@@ -34,7 +34,7 @@ class Bubble{
   /* straight in: for the preview */
   start(){this.size();this.at(this.W*.12,this.H*.14);this.el.classList.add('on');this.go()}
   /* centre stage first, then off it goes */
-  reveal(ms=5500){this.size();this.centre();const big=Math.min(1.9,this.W*.86/this.w,this.H*.7/this.h);
+  reveal(ms=3500){this.size();this.centre();const big=Math.min(1.9,this.W*.86/this.w,this.H*.7/this.h);
     this.inner.style.transition='none';this.inner.style.transform='scale(.3)';void this.el.offsetWidth;this.inner.style.transition='';
     this.dim.classList.add('on');this.el.classList.add('on');this.inner.style.transform=`scale(${big})`;
     this.t=setTimeout(()=>{if(!this.live)return;this.dim.classList.remove('on');this.inner.style.transform='';
