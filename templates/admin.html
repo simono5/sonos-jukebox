@@ -183,7 +183,7 @@ ol{padding-left:20px;margin:0 0 6px}ol li{margin-bottom:8px}.save{margin-top:16p
 <script>
 const fill=r=>r.style.setProperty('--v',r.value+'%');let shown='';
 function showNow(n){if(!n)return;window._playing=n.playing;$('#nptitle').textContent=n.title||'Nothing playing';$('#npartist').textContent=n.artist||'';
-  const art=n.art||n.image||'';if(art!==shown||!$('#npimg').src){shown=art;$('#npimg').src=art||NOTE;$('#npbg').style.backgroundImage=art?`url('${encodeURI(decodeURI(art)).replace(/'/g,'%27')}')`:'';$('#npbg').style.opacity=art?1:0}
+  const art=n.art||n.image||'';if(art!==shown||!$('#npimg').src){shown=art;$('#npimg').src=art||NOTE;$('#npbg').style.backgroundImage=backdrop(art);$('#npbg').style.opacity=art?1:0}
   const k=n.playing?'pause':'play';if($('#pp').dataset.k!==k){$('#pp').dataset.k=k;$('#pp').innerHTML=icon(k)}if(document.activeElement!==$('#vol')){$('#vol').value=n.volume;$('#volv').textContent=n.volume;fill($('#vol'))}}
 async function tryMsg(b){b.disabled=true;let ok=false;try{ok=(await fetch('/admin/api/try-message',{method:'POST'})).ok}catch(e){}b.disabled=false;toast(ok?'📺 Look at the TV! It stays for 30 seconds.':"That didn't work. Refresh this page and try again.")}
 async function ctl(action,value){let r;try{r=await fetch('/admin/api/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,value})})}catch(e){toast("Can't reach the jukebox.");return}

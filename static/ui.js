@@ -18,6 +18,8 @@ document.querySelectorAll('[data-icon]').forEach(e=>e.insertAdjacentHTML('afterb
 /* a cover that won't load becomes a musical note, not a broken picture */
 const NOTE='data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48"><rect width="48" height="48" fill="#262b38"/><path d="M19 33V15l13-3v18" fill="none" stroke="#8b93a7" stroke-width="2.500"/><circle cx="15.500" cy="33" r="3.500" fill="#8b93a7"/><circle cx="28.500" cy="30" r="3.500" fill="#8b93a7"/></svg>');
 addEventListener('error',e=>{const i=e.target;if(i&&i.tagName==='IMG'&&i.src!==NOTE&&i.id!=='snimg')i.src=NOTE},true);
+/* a cover as a CSS background. The address is used exactly as it is: encoding it again breaks the ones that come from Sonos */
+const backdrop=url=>url?`url("${String(url).replace(/["\\\n]/g,encodeURIComponent)}")`:'';
 const cover=(url,more='')=>`<img src="${esc(url||NOTE)}" alt="" ${more}>`;
 
 /* anything marked as a button works from the keyboard too */

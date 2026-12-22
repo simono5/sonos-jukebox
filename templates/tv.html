@@ -19,6 +19,7 @@ body.idle-mouse,body.idle-mouse *{cursor:none}
 .tally{display:flex;gap:.9vh}.tally span{background:rgba(0,0,0,.3);color:#fff;border-radius:3vh;padding:.5vh 1.4vh;font-weight:800;font-size:2.1vh;font-variant-numeric:tabular-nums;white-space:nowrap}.tally .pop{animation:pop .5s cubic-bezier(.3,1.6,.5,1)}@keyframes pop{40%{transform:scale(1.25)}}
 .bar{height:.75vh;background:rgba(255,255,255,.2);border-radius:1vh;margin-top:2vh;overflow:hidden;width:min(38vw,55vh)}
 .bar i{display:block;height:100%;background:var(--accent);transform:scaleX(0);transform-origin:0 50%;transition:transform 1s linear}
+.nolength .bar,.nolength .times{visibility:hidden}
 .times{display:flex;justify-content:space-between;width:min(38vw,55vh);font-size:1.8vh;color:var(--muted);margin-top:.9vh;font-variant-numeric:tabular-nums}
 /* a new song makes an entrance */
 .enter .art{animation:art .9s cubic-bezier(.2,1,.3,1) both}.enter .lbl,.enter .title,.enter .artist,.enter .who,.enter .bar,.enter .times{animation:line .7s cubic-bezier(.2,1,.3,1) both}.enter .lbl{animation-delay:.18s}.enter .title{animation-delay:.25s}.enter .artist{animation-delay:.33s}.enter .who{animation-delay:.41s}.enter .bar,.enter .times{animation-delay:.48s}

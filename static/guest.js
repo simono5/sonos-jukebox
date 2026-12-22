@@ -141,7 +141,7 @@ function quote(t){return t.msg?`<div class=dmsg>${esc(t.msg)}${t.msg_by?` <b>${e
 function openMsg(t){if(!t)return;closeSheet();msgSong=t;hideSnack();const now=Q&&Q.now&&Q.now.uri===t.uri,g=Theme.greet&&Theme.greet();
   $('#mfor').innerHTML=`It bounces around the TV ${now?'while':'when'} <b>${esc(t.name||t.title)}</b> ${now?'is on':'plays'}.`;
   $('#mchips').innerHTML=(g?[g]:[]).concat(QUICK).map(q=>`<button type=button class="ghost small">${esc(q)}</button>`).join('');
-  $('#mbg').style.backgroundImage=$('#mart').style.backgroundImage=t.image?`url('${encodeURI(t.image).replace(/'/g,'%27')}')`:'';
+  $('#mbg').style.backgroundImage=$('#mart').style.backgroundImage=backdrop(t.image);
   $('#mtext').value=t.msg||'';$('#mname').value=myName;$('#mdel').style.display=t.msg?'':'none';
   openSheet('#msheet',()=>{if(msgBub){msgBub.stop();msgBub=null}msgSong=null});drawMsg();
   setTimeout(()=>{if(msgSong!==t)return;if(msgBub)msgBub.stop();msgBub=new Bubble($('#mtv'),{still:CALM.matches,art:t.image});drawMsg();msgBub.start();if(msgBub.o.still)msgBub.centre()},260);

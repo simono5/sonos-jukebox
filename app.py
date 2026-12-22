@@ -80,7 +80,7 @@ import party
 import sonos_ctl as sonos
 from jukebox_log import clean, log
 
-VERSION = "1.7"
+VERSION = "1.7.1"
 
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
 PORT = int(os.environ.get("PORT", 8185))

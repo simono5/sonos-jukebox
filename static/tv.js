@@ -40,7 +40,7 @@ async function load(){let d;try{d=await (await fetch('/api/queue')).json()}catch
         <div class=title>${title(n.title)}</div><div class=artist>${esc(n.artist)}</div><div class=who>${n.by?`<span>${n.by==='Auto DJ'?'🤖 picked by the auto DJ':'🎧 added by '+esc(n.by)}</span>`:''}<div class=tally id=tally></div></div>
         <div class=bar><i id=bar></i></div><div class=times><span id=cur>0:00</span><span>${fmt(n.duration)}</span></div>`;
       if(!first){box.classList.remove('enter');void box.offsetWidth;box.classList.add('enter')}setBg(n.image)}
-    $('#lbl').className='lbl'+(n.playing?'':' paused');$('#state').textContent=n.playing?'Now playing':'Paused';tally(n.emoji);
+    $('#now').classList.toggle('nolength',!n.duration);$('#lbl').className='lbl'+(n.playing?'':' paused');$('#state').textContent=n.playing?'Now playing':'Paused';tally(n.emoji);
     message(n.msg?n.uri+n.msg+n.msg_by:'',n.msg,n.msg_by,n.playing);ups=d.upcoming||[];
   }else if(!d.party&&d.tracks){lastTrack=null;base=null;message('');$('#now').innerHTML=`<div class=idle>${esc(d.playlist_name||'Jukebox')}</div><div class=artist style="margin-top:2vh;white-space:normal">The party starts soon. Scan the code to add your songs!</div>`;ups=d.tracks}
   if(d.party!==window._party){window._party=d.party;first=true}  // the party's just started or stopped: nothing on the list is news
