@@ -105,7 +105,7 @@ const css=`
 .tfw{position:absolute;width:0;height:0}.tfw i{position:absolute;width:.8vh;height:.8vh;min-width:4px;min-height:4px;border-radius:50%;background:var(--c);animation:tfw 1.500s cubic-bezier(.1,.6,.4,1) forwards}
 @keyframes tfw{0%{transform:none;opacity:1}100%{transform:translate3d(var(--x),var(--y),0) scale(.3);opacity:0}}
 body.themed{background:transparent}body.themed .searchbar{background:none}`;
-let cur=null,layer=null,timers=[];
+let cur=null,layer=null,timers=[],motion=true;
 const TV=()=>document.body.classList.contains('tv');
 const pick=a=>a[Math.floor(Math.random()*a.length)],rnd=(a,b)=>a+Math.random()*(b-a);
 const calm=()=>!cur||!cur.motion||matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -129,6 +129,7 @@ function burst(from){if(!cur||calm())return;const t=THEMES[cur.name],b=from.getB
 function apply(th){
   const forced=new URLSearchParams(location.search).get('preview');
   if(forced!==null)th={name:forced,motion:true,message:(th&&th.message)||''};
+  motion=!th||th.motion!==false;
   const name=th&&THEMES[th.name]?th.name:'';
   const next=name?{name,motion:!!th.motion,message:th.message||''}:null;
   if(JSON.stringify(next)===JSON.stringify(cur))return;
@@ -167,5 +168,5 @@ document.addEventListener('click',e=>{const c=e.target.closest&&e.target.closest
 function celebrate(secs){if(!layer){layer=el('div','tdeco');layer.style.zIndex=7;document.body.appendChild(layer);
     if(!document.querySelector('#themecss')){const s=document.createElement('style');s.id='themecss';s.textContent=css;document.head.appendChild(s)}}
   const show=layer,up=()=>{const keep=layer;layer=layer||show;firework(true);layer=keep};up();const t=setInterval(up,450);setTimeout(()=>clearInterval(t),secs*1000)}
-window.Theme={celebrate,apply,burst,passBy:()=>{if(cur)passBy(pick(THEMES[cur.name].chars))},ideas:()=>cur?THEMES[cur.name].ideas:null,pic,all:THEMES};
+window.Theme={moving:()=>!matchMedia('(prefers-reduced-motion: reduce)').matches&&motion,greet:()=>cur?THEMES[cur.name].greet:null,celebrate,apply,burst,passBy:()=>{if(cur)passBy(pick(THEMES[cur.name].chars))},ideas:()=>cur?THEMES[cur.name].ideas:null,pic,all:THEMES};
 })();

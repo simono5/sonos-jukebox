@@ -1,6 +1,6 @@
 <!doctype html><html lang=en><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1"><link rel=icon href="/static/icon.svg">
-<title>Jukebox admin</title><link rel=stylesheet href="/static/style.css?v=5">
+<title>Jukebox admin</title><link rel=stylesheet href="/static/style.css?v=6">
 <style>.ctl{display:flex;gap:10px;justify-content:center;margin:12px 0}.ctl button{font-size:1.3rem;width:64px;height:52px;padding:0}
 input[type=range]{padding:0;accent-color:var(--accent)}.btns{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}.qr{width:150px;height:150px;background:#fff;border-radius:12px;padding:8px}
 .status{display:flex;align-items:center;gap:8px;font-weight:700}.dot{width:10px;height:10px;border-radius:50%;background:var(--muted)}.dot.on{background:var(--accent);box-shadow:0 0 10px var(--accent)}</style></head><body><div class=wrap>
@@ -80,7 +80,8 @@ input[type=range]{padding:0;accent-color:var(--accent)}.btns{display:flex;gap:10
   <div class=row style="align-items:flex-start;gap:16px">
     <img class=qr src="/qr.svg" alt="QR code">
     <div><p style="margin-top:0">Open <a href="/tv" target="_blank"><b>/tv</b></a> on a TV or laptop browser for a full-screen now-playing display with this QR code.</p>
-    <p class=sub>Guests scan it to join: <a href="{{ link }}">{{ link }}</a></p></div>
+    <p class=sub>Guests scan it to join: <a href="{{ link }}">{{ link }}</a></p>
+    <button class="ghost small" onclick="tryMsg(this)">💬 Try a comment on the TV</button></div>
   </div>
 </div>
 
@@ -124,7 +125,7 @@ input[type=range]{padding:0;accent-color:var(--accent)}.btns{display:flex;gap:10
   <label class=check><input type=checkbox name=block_duplicates {% if cfg.block_duplicates %}checked{% endif %}> Block songs that are already coming up</label>
   <label class=check><input type=checkbox name=block_explicit {% if cfg.block_explicit %}checked{% endif %}> Block explicit songs (family-friendly mode)</label>
   <label class=check><input type=checkbox name=lock_on {% if cfg.lock_on %}checked{% endif %}><span><b>🔒 Party lock</b><br><small>If a guest takes over the party speakers with Spotify, AirPlay or the Sonos app, the jukebox switches straight back. The TV is never affected.</small></span></label>
-  <label class=check><input type=checkbox name=dedications {% if cfg.dedications %}checked{% endif %}><span><b>💬 Dedications</b><br><small>Guests can add a few words to their songs, which show on the TV when they play.</small></span></label>
+  <label class=check><input type=checkbox name=dedications {% if cfg.dedications %}checked{% endif %}><span><b>💬 Comments on the TV</b><br><small>Guests can leave a comment on their songs. It bounces around the TV with their name on when the song plays. You can add, change or remove a comment on any song from the jukebox page.</small></span></label>
   <label>Guests needed to skip a song (0 = guests can't skip)</label><input name=skip_votes type=number min=0 max=50 value="{{ cfg.skip_votes }}">
   <label>Starting volume when the party starts (0 = leave as it is)</label><input name=start_volume type=number min=0 max=100 value="{{ cfg.start_volume if cfg.start_volume is not none else 20 }}">
   <label>Volume cap during the party (0 = no cap)</label><input name=max_volume type=number min=0 max=100 value="{{ cfg.max_volume }}">
@@ -155,13 +156,14 @@ input[type=range]{padding:0;accent-color:var(--accent)}.btns{display:flex;gap:10
 </div>
 <div id=toast class=toast></div>
 <script src="/static/report.js"></script>
-<script src="/static/themes.js?v=2"></script>
+<script src="/static/themes.js?v=3"></script>
 <script>document.querySelectorAll('[data-look]').forEach(e=>{e.innerHTML=Theme.all[e.dataset.look].chars.slice(0,2).map(c=>Theme.pic(c)).join('')})</script>
 <script>
 const $=s=>document.querySelector(s);
 function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('show');clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove('show'),2600)}
 function showNow(n){if(!n)return;window._playing=n.playing;$('#nptitle').textContent=n.title||'Nothing playing';$('#npartist').textContent=n.artist||'';
   $('#npimg').src=n.art||n.image||'';$('#pp').textContent=n.playing?'⏸':'▶';if(document.activeElement!==$('#vol')){$('#vol').value=n.volume;$('#volv').textContent=n.volume}}
+async function tryMsg(b){b.disabled=true;const r=await fetch('/admin/api/try-message',{method:'POST'});b.disabled=false;toast(r.ok?'📺 Look at the TV! It stays for 30 seconds.':'Log in again')}
 async function ctl(action,value){const r=await fetch('/admin/api/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,value})});
   if(r.status===403){location.href='/admin/login';return}
   const d=await r.json();if(d.error)toast(d.error);else{showNow(d.now);setTimeout(poll,1500)}}

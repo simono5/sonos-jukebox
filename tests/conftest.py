@@ -216,8 +216,9 @@ def w(monkeypatch):
     j.PLAYLIST.update(id=None, t=0, tracks=None)
     j.ask_day.update(day="", count=0)
     j.LOCK.update(pos=1, size=0, elapsed=(0, 0), members=None, last_fix=0, event=None)
-    j.SONG.update(uri=None, since=0, noted=False, votes=0, reactions=0)
+    j.SONG.update(uri=None, since=0, noted=False, votes=0, reactions=0, emoji={})
     j.SKIP.update(uri=None, gids=set())
+    j.TRIAL.update(t=0)
     j.AUTODJ.update(mood=None, ideas=[], round=0, wait=0)
 
     class Links:

@@ -3,7 +3,7 @@
 <meta name=theme-color content="#0d0f14"><meta name=apple-mobile-web-app-capable content=yes>
 <meta name=apple-mobile-web-app-status-bar-style content=black-translucent>
 <link rel=manifest href="/manifest.webmanifest"><link rel=icon href="/static/icon.svg"><link rel=apple-touch-icon href="/static/icon-180.png"><meta name=apple-mobile-web-app-title content=Jukebox>
-<title>Jukebox</title><link rel=stylesheet href="/static/style.css?v=5"></head><body>
+<title>Jukebox</title><link rel=stylesheet href="/static/style.css?v=6"></head><body>
 <div class=wrap>
   <div class=top>
     <div><h1><span id=logo>🎵</span> Jukebox</h1><p class=sub id=subtitle style="margin:0">{% if playlist_name %}Adding to <b>{{ playlist_name }}</b>{% endif %}</p></div>
@@ -37,7 +37,7 @@
       <a href="/admin"><button class="ghost small">⚙ Admin settings</button></a>
     </div>
   </div>{% endif %}
-  <div class=tabs><button id=tabS class=on onclick="show('s')">Search</button><button id=tabP onclick="show('p')">Up next <span id=pcount></span></button></div>
+  <div class=tabs><button id=tabS class=on onclick="show('s')">Search</button><button id=tabP onclick="show('p')">👍 Up next <span id=pcount></span></button><button id=tabR onclick="show('r')">❤️ Recap</button></div>
 
   <div id=viewS>
     <form id=f class=searchbar><input id=q type=search enterkeyhint=search placeholder="{{ 'Search, or describe a mood' if claude else 'Search songs, artists, albums' }}" autocomplete=off></form>
@@ -49,8 +49,9 @@
     <p class=sub id=pnote></p>
     <div id=plist class=card><div class=skel></div><div class=skel></div></div>
   </div>
+  <div id=viewR style="display:none"></div>
 {% endif %}
-<p style="margin-top:40px;text-align:center"><small>{% if not needs_pin %}<a href="/recap">What we've played</a> · {% endif %}{% if is_admin %}<a href="/tv">Party screen</a> · {% endif %}<a href="/admin">Admin</a></small></p>
+<p style="margin-top:40px;text-align:center"><small>{% if is_admin %}<a href="/tv">Party screen</a> · {% endif %}<a href="/admin">Admin</a></small></p>
 </div>
 
 <div class=sheet id=sheet><div class=box>
@@ -58,10 +59,23 @@
   <form id=nameform class=row><input id=nameinput maxlength=24 placeholder="e.g. Sarah" autocomplete=given-name><button>Save</button></form>
   <p style="text-align:center;margin:14px 0 0"><a onclick="$('#sheet').classList.remove('show')">Cancel</a> · <a onclick="saveName('')">Stay anonymous</a></p>
 </div></div>
+<div class=sheet id=msheet role=dialog aria-modal=true aria-labelledby=mtitle><form class="box mbox" id=mform>
+  <button type=button class=x onclick="closeMsg()" aria-label="Close">✕</button>
+  <h3 id=mtitle>Leave a comment on the TV</h3>
+  <p class=sub id=mfor></p>
+  <div class=mtv id=mtv aria-hidden=true><div class=mtvtxt><i></i><i></i><i></i></div></div>
+  <div class=chips id=mchips></div>
+  <div class=mfield><textarea id=mtext rows=2 maxlength=80 placeholder="Say something to the room…" enterkeyhint=done aria-label="Your comment"></textarea><span id=mleft aria-live=polite></span></div>
+  <label class=mfrom><span>From</span><input id=mname maxlength=24 placeholder="Your name (optional)" autocomplete=given-name></label>
+  <button class=msend id=msend>Send to the big screen</button>
+  <button type=button class="ghost mdel" id=mdel onclick="saveMsg('')">Remove comment</button>
+</form></div>
+<div id=snack class=snack role=status><img id=snimg alt=""><div class=meta><div class=t id=sntitle></div><div class=a id=snsub></div></div><button class=small id=snbtn>💬 Leave a comment</button><i id=sntime></i></div>
 <div id=toast class=toast></div>
 
 <script src="/static/report.js"></script>
-<script src="/static/themes.js?v=2"></script>
+<script src="/static/themes.js?v=3"></script>
+<script src="/static/bubble.js?v=1"></script>
 <script>Theme.apply({{ theme|tojson }})</script>
 <script>
 const IS_ADMIN = {{ 'true' if is_admin else 'false' }};
@@ -101,10 +115,11 @@ function queued(t){if(!Q||Q.error)return '';
   return (Q.tracks||[]).some(u=>same(t,u))?'Queued ✓':''}
 function addBtn(t){const id=++tid;T[id]=t;return `<span class=ab data-id=${id}>${btnFor(id)}</span>`}
 function btnFor(id){const t=T[id],on=queued(t);
+  if(on&&on!=='Playing'&&Q.party){const u=Q.upcoming.find(u=>same(t,u));if(u&&u.uri)return bumpBtn(u)}
   if(on&&BLOCK_DUPES)return `<button class="added small" disabled>${on}</button>`;
   if(BLOCK_EXPLICIT&&t.explicit)return `<button class="ghost small" disabled>Explicit</button>`;
   if(Date.now()-(added.get(t.uri)||0)<15000)return `<button class="added small" disabled>Added ✓</button>`;
-  return `<button class=small onclick="add(${id},this)">Add</button>`}
+  return `<button class="small${t.again?' again':''}" onclick="add(${id},this)">${t.again?'↻ Again':'Add'}</button>`}
 function row(t,opts={}){
   const left=opts.num?`<div class=num>${t.number||''}</div>`:`<img src="${esc(t.image)}" alt="" loading=lazy>`;
   const sub=opts.num?t.artists:(t.artists+(t.album?' · '+t.album:''));
@@ -112,15 +127,20 @@ function row(t,opts={}){
 function albumTile(a){return `<div class=album onclick="openAlbum('${esc(a.id)}')"><img src="${esc(a.image)}" alt="" loading=lazy><div class=t>${esc(a.name)}</div><div class=a>${esc(a.year)}</div></div>`}
 function skeleton(n){return '<div class=card>'+'<div class=skel></div>'.repeat(n)+'</div>'}
 
+/* ---------- bump: votes that move a song up the queue ---------- */
+function bumpBtn(t){const id=++tid;T[id]=t;
+  return `<button class="bump${t.voted?' on':''}" onclick="event.stopPropagation();vote(${id},this)" aria-pressed="${!!t.voted}" aria-label="${t.voted?'Take back your vote for':'Vote to bump'} ${esc(t.name)}"><span>👍</span>${t.voted?'Bumped':'Bump'}${t.votes?`<b>${t.votes}</b>`:''}</button>`}
+const nth=n=>n+(n%100>10&&n%100<14?'th':['th','st','nd','rd'][n%10]||'th');
+
 /* ---------- playing soon, and buttons that keep up with the queue ---------- */
 let soonSig;
 function renderSoon(){const el=$('#soon');if(!el||!Q||Q.error)return;
   const list=Q.party?Q.upcoming.slice(0,8):(Q.tracks||[]).slice(-8).reverse();
   const all=Q.party?Q.upcoming.concat(Q.now||[]):Q.tracks||[];
-  const sig=JSON.stringify([Q.party,all.map(t=>t.uri),list.map(t=>t.by),Q.upcoming_total]);if(sig===soonSig)return;soonSig=sig;
+  const sig=JSON.stringify([Q.party,all.map(t=>[t.uri,t.votes,t.voted]),list.map(t=>t.by),Q.upcoming_total]);if(sig===soonSig)return;soonSig=sig;
   const x=el.querySelector('.soon'),left=x?x.scrollLeft:0;
   el.innerHTML=list.length?`<div class=soonhead><h2>${Q.party?'Playing soon':'Already on the playlist'}</h2><a onclick="show('p')">See all</a></div>
-   <div class=soon>${list.map((t,i)=>`<div class=s onclick="show('p')"><img src="${esc(t.image)}" alt=""><div class=meta><div class=t>${esc(t.name)}</div><div class=a>${esc(t.artists)}</div><div class=w>${Q.party&&i===0?'<b>Next</b>':''}${Q.party&&i===0&&t.by?' · ':''}${t.by?'<span class=by>'+esc(t.by)+'</span>':''}</div></div></div>`).join('')}</div>`:'';
+   <div class=soon>${list.map((t,i)=>`<div class=s onclick="show('p')"><img src="${esc(t.image)}" alt=""><div class=meta><div class=t>${esc(t.name)}</div><div class=a>${esc(t.artists)}</div><div class=w>${Q.party&&i===0?'<b>Next</b>':''}${Q.party&&i===0&&t.by?' · ':''}${t.by?'<span class=by>'+esc(t.by)+'</span>':''}</div></div>${Q.party?bumpBtn(t):''}</div>`).join('')}</div>`:'';
   if(left)el.querySelector('.soon').scrollLeft=left;
   document.querySelectorAll('.ab').forEach(s=>{const b=s.firstElementChild;if(b&&b.textContent!=='…')s.innerHTML=btnFor(+s.dataset.id)})}
 
@@ -181,10 +201,49 @@ if(f){
 async function add(id,b){const t=T[id];
   b.disabled=true;b.textContent='…';
   const d=await api('/api/add',{uri:t.uri,name:t.name,artists:t.artists,image:t.image,explicit:t.explicit});
-  if(d.ok){Theme.burst(b);added.set(t.uri,Date.now());b.className='added small';b.textContent='Added ✓';toast(d.warning||('🎶 '+t.name+' is in the queue'));if(navigator.vibrate)navigator.vibrate(30);loadQueue()}
-  else{b.disabled=false;b.textContent='Add';toast(d.error||'Something went wrong');loadQueue()}}
-async function dedicate(id){const t=T[id];const m=prompt('Say something to go with “'+t.name+'”. It shows on the TV when it plays.',t.msg||'');if(m===null)return;
-  const d=await api('/api/dedicate',{uri:t.uri,msg:m});toast(d.ok?(d.msg?'💬 Saved. Watch the TV when it plays!':'Message removed'):d.error||'Something went wrong');loadQueue()}
+  if(d.ok){Theme.burst(b);added.set(t.uri,Date.now());b.className='added small';b.textContent='Added ✓';snack(t,d.warning);if(navigator.vibrate)navigator.vibrate(30);loadQueue()}
+  else{b.disabled=false;b.textContent=t.again?'↻ Again':'Add';toast(d.error||'Something went wrong');loadQueue()}}
+/* ---------- messages for the TV ---------- */
+let msgSong=null,msgBub=null,msgBack=null;
+const QUICK=['🎂 Happy birthday!','❤️ This one’s for you','💃 Everybody up!','🥂 Cheers, everyone!','🎤 Sing it loud!'];
+const canMsg=t=>DEDICATIONS&&t&&t.uri&&(t.mine||IS_ADMIN);
+function openMsg(t){if(!t)return;msgSong=t;msgBack=document.activeElement;hideSnack();
+  const now=Q&&Q.now&&Q.now.uri===t.uri;
+  $('#mfor').innerHTML=`It bounces around the TV ${now?'while':'when'} <b>${esc(t.name||t.title)}</b> ${now?'is on':'plays'}.`;
+  const g=Theme.greet&&Theme.greet();$('#mchips').innerHTML=(g?[g]:[]).concat(QUICK).map(q=>`<button type=button class="ghost small">${esc(q)}</button>`).join('');
+  $('#mtext').value=t.msg||'';$('#mname').value=myName||'';$('#mdel').style.display=t.msg?'':'none';$('#msend').disabled=false;
+  $('#msheet').classList.add('show');document.body.style.overflow='hidden';
+  setTimeout(()=>{if(msgBub)msgBub.stop();msgBub=new Bubble($('#mtv'),{still:matchMedia('(prefers-reduced-motion: reduce)').matches});drawMsg();msgBub.start();if(msgBub.o.still)msgBub.centre()},260);
+  if(matchMedia('(hover:hover)').matches)setTimeout(()=>$('#mtext').focus(),60)}
+function drawMsg(){const v=$('#mtext').value.trim(),left=80-[...$('#mtext').value].length;
+  if(msgBub)msgBub.set(v||'Your comment here',$('#mname').value.trim());
+  $('#mleft').textContent=left<=25?left:'';$('#msend').textContent=msgSong&&msgSong.msg?'Update comment':'Send to the big screen';
+  $('#msend').disabled=!v}
+function closeMsg(){$('#msheet').classList.remove('show');document.body.style.overflow='';if(msgBub){msgBub.stop();msgBub=null}msgSong=null;if(msgBack&&msgBack.focus)msgBack.focus({preventScroll:true})}
+async function saveMsg(v){if(!msgSong)return;const b=$('#msend');b.disabled=true;b.textContent=v?'Sending…':'Removing…';
+  let d;try{d=await api('/api/dedicate',{uri:msgSong.uri,name:msgSong.name||msgSong.title,artists:msgSong.artists||msgSong.artist,msg:v,from:$('#mname').value.trim()})}catch(e){d={error:"Couldn't reach the jukebox. Your comment is still here, so try again."}}
+  if(!d.ok){toast(d.error||'Something went wrong');drawMsg();return}
+  myName=d.name||'';renderHello();closeMsg();if(v&&navigator.vibrate)navigator.vibrate([20,40,20]);
+  toast(!v?'Comment removed':d.playing?'📺 Look at the TV!':'📺 It’ll be on the TV when your song plays');loadQueue()}
+if($('#mform')){$('#mform').onsubmit=e=>{e.preventDefault();const v=$('#mtext').value.trim();if(v)saveMsg(v)};
+  $('#mtext').addEventListener('input',drawMsg);$('#mname').addEventListener('input',drawMsg);
+  $('#mtext').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();$('#mform').requestSubmit()}});
+  $('#mchips').onclick=e=>{const b=e.target.closest('button');if(b){$('#mtext').value=b.textContent;drawMsg();burstChip(b)}};
+  $('#msheet').onclick=e=>{if(e.target.id==='msheet')closeMsg()};
+  document.addEventListener('keydown',e=>{if(e.key==='Escape'&&msgSong)closeMsg()});
+  // keep the sheet above the phone's keyboard
+  if(window.visualViewport){const vv=visualViewport,fit=()=>{const k=Math.max(0,innerHeight-vv.height-vv.offsetTop);$('#msheet').style.paddingBottom=k+'px';$('#msheet').classList.toggle('typing',k>120)};vv.addEventListener('resize',fit);vv.addEventListener('scroll',fit)}}
+function burstChip(b){b.classList.add('picked');setTimeout(()=>b.classList.remove('picked'),350)}
+/* after adding a song: a gentle offer that goes away by itself */
+let snackT;
+function snack(t,warning){const s=$('#snack'),offer=DEDICATIONS&&Q&&Q.party;
+  $('#snimg').src=t.image||'';$('#snimg').style.display=t.image?'':'none';$('#sntitle').textContent=t.name;$('#snsub').textContent=warning||'In the queue ✓';
+  $('#snbtn').style.display=offer?'':'none';$('#snbtn').onclick=()=>openMsg(Object.assign({},t,{mine:true}));
+  s.classList.toggle('wrap2',!!warning);s.classList.add('show');clearTimeout(snackT);snackT=setTimeout(hideSnack,warning?6000:3000);s.style.setProperty('--ms',warning?'6s':'3s');const b=$('#sntime');b.style.animation='none';void b.offsetWidth;b.style.animation=''}
+/* touching it or tabbing to it stops the clock */
+if($('#snack')){const hold=()=>{clearTimeout(snackT);$('#snack').classList.add('held')},go=()=>{$('#snack').classList.remove('held');clearTimeout(snackT);snackT=setTimeout(hideSnack,1500)};
+  $('#snack').addEventListener('pointerdown',hold);$('#snack').addEventListener('pointerup',go);$('#snack').addEventListener('mouseenter',hold);$('#snack').addEventListener('mouseleave',go);$('#snbtn').addEventListener('focus',hold);$('#snbtn').addEventListener('blur',go)}
+function hideSnack(){clearTimeout(snackT);$('#snack').classList.remove('show')}
 let reactT=0;
 function react(b){const e=b.textContent;
   const f=document.createElement('div');f.className='float';f.textContent=e;const r=b.getBoundingClientRect();f.style.left=r.left+r.width/2-14+'px';f.style.top=r.top-6+'px';document.body.appendChild(f);setTimeout(()=>f.remove(),1300);
@@ -199,18 +258,42 @@ async function removeMine(id,b){const t=T[id];if(!confirm('Remove “'+t.name+'�
   const d=await api('/api/remove',{uri:t.uri});if(d.ok){added.delete(t.uri);toast('Removed '+t.name);loadQueue()}else{b.disabled=false;toast(d.error||'Something went wrong')}}
 async function vote(id,b){const t=T[id];b.disabled=true;
   const d=await api('/api/vote',{uri:t.uri});
-  if(d.ok){toast(d.voted?'👍 Voted! Songs with more votes play sooner':'Vote taken back');if(navigator.vibrate)navigator.vibrate(20)}else toast(d.error||'Something went wrong');
+  if(d.ok){toast(!d.voted?'Vote taken back':d.place===1?'👍 '+(d.moved?'Bumped! It’s next':'It’s already next, and now it’s harder to beat'):d.moved?'🚀 Bumped up to '+nth(d.place)+' in the queue':'👍 Voted! A few more and it’ll move up');if(d.voted){Theme.burst(b);if(navigator.vibrate)navigator.vibrate(d.moved?[20,40,20]:20)}}else{toast(d.error||'Something went wrong');b.disabled=false}
   loadQueue()}
 
+/* ---------- recap: what the room loved, and asking for it again ---------- */
+let R=null,recapAll=false;
+async function loadRecap(back){if(!R)$('#viewR').innerHTML=skeleton(5);
+  let d;try{d=await api('/api/recap?back='+back)}catch(e){return}
+  if(d.error){if(!R)$('#viewR').innerHTML=`<div class="card pad">${esc(d.error)}</div>`;return}
+  const same=JSON.stringify(d)===JSON.stringify(R);if(same&&$('#viewR .rtop, #viewR .empty'))return;if(!R||R.back!==d.back)recapAll=false;R=d;renderRecap()}
+function renderRecap(){const el=$('#viewR'),n=(x,w)=>`<b>${x}</b> ${w}${x===1?'':'s'}`;
+  if(R.empty){el.innerHTML='<div class=empty>❤️<br>Songs show up here once they’ve been played.<br>Tap the emojis during a song you love, and it climbs the chart.</div>';return}
+  const facts=[n(R.count,'song'),R.minutes?`<b>${R.minutes}</b> min`:'',R.guests>1?`<b>${R.guests}</b> people`:'',R.reactions?n(R.reactions,'reaction'):''].filter(Boolean).join('<i>·</i>');
+  const stars=[R.dj?`<div><span>🎧</span><p><b>${esc(R.dj[0])}</b>DJ of the night</p></div>`:'',R.artist?`<div><span>🎤</span><p><b>${esc(R.artist[0])}</b>Most played</p></div>`:''].join('');
+  const again=t=>addBtn(Object.assign({},t,{again:true,mine:false}));
+  const heat=t=>t.emoji.map(([e,k])=>`<span>${esc(e)} ${k}</span>`).join('')+(t.votes?`<span>👍 ${t.votes}</span>`:'')+(!t.emoji.length&&t.reactions?`<span>🎉 ${t.reactions}</span>`:'');
+  const list=recapAll?R.songs:R.songs.slice(0,6);
+  el.innerHTML=`<div class=rtop><div><h3>${esc(R.day)}</h3><p>${facts}</p></div>${IS_ADMIN?`<button class="ghost small" onclick="saveRecap(this)">Save to Spotify</button>`:''}</div>
+   ${stars?`<div class=stars>${stars}</div>`:''}
+   ${R.favourites.length?`<h2>❤️ Crowd favourites</h2><div class="card chart">${R.favourites.map((t,i)=>`<div class=track><div class=rank>${['🥇','🥈','🥉'][i]||i+1}</div><img src="${esc(t.image)}" alt="" loading=lazy><div class=meta><div class=t>${esc(t.name)}</div><div class=a>${esc(t.artists)}</div><div class=heat>${heat(t)}</div></div>${again(t)}</div>`).join('')}</div>`
+     :'<p class=sub style="margin-top:14px">No favourites yet. Tap the emojis during a song you love, and it’ll appear here.</p>'}
+   <h2>Everything we played</h2><div class="card played">${list.map(t=>`<div class=track><img src="${esc(t.image)}" alt="" loading=lazy><div class=meta><div class=t>${esc(t.name)}</div><div class=a>${t.at} · ${t.by?`<span class=by>${esc(t.by)}</span> · `:''}${esc(t.artists)}</div>${quote(t)}</div>${again(t)}</div>`).join('')}</div>
+   ${R.songs.length>6&&!recapAll?`<button class="ghost more" onclick="recapAll=true;renderRecap()">Show all ${R.songs.length} songs</button>`:''}
+   ${R.older||R.back?`<div class=rnav>${R.older?`<button class="ghost small" onclick="loadRecap(${R.back+1})">← Earlier party</button>`:'<span></span>'}${R.back?`<button class="ghost small" onclick="loadRecap(${R.back-1})">Later party →</button>`:''}</div>`:''}`;
+  el.querySelectorAll('img').forEach(i=>i.onerror=()=>i.classList.add('noart'))}
+async function saveRecap(b){b.disabled=true;b.textContent='Saving…';const d=await api('/admin/api/recap/save',{back:R.back});b.disabled=false;b.textContent=d.ok?'Saved ✓':'Save to Spotify';toast(d.ok?`Saved to Spotify as “${d.name}”`:d.error||'Something went wrong')}
+
 /* ---------- queue / now playing ---------- */
-function show(v){view=v;$('#viewS').style.display=v==='s'?'':'none';$('#viewP').style.display=v==='p'?'':'none';
+function show(v){view=v;$('#viewR').style.display=v==='r'?'':'none';$('#tabR').classList.toggle('on',v==='r');if(v==='r')loadRecap(R?R.back:0);$('#viewS').style.display=v==='s'?'':'none';$('#viewP').style.display=v==='p'?'':'none';
   $('#tabS').classList.toggle('on',v==='s');$('#tabP').classList.toggle('on',v==='p');if(v==='p'){renderQueue(true);loadQueue()}}
 function qRow(t,i,party){const id=++tid;T[id]=t;
   let btns='';
-  if(party)btns+=`<button class="vote${t.voted?' on':''}" onclick="vote(${id},this)">👍 ${t.votes||''}</button>`;
+  if(party)btns+=bumpBtn(t);
   if(t.mine)btns+=`<button class="danger small" onclick="removeMine(${id},this)" title="Remove">✕</button>`;
   const by=t.by?`<span class=by>${esc(t.by)}</span> · `:(t.mine?'<span class=tag>You</span>':'');
-  return `<div class="track${t.mine?' mine':''}"><div class=num>${i+1}</div><img src="${esc(t.image)}" alt="" loading=lazy><div class=meta><div class=t>${esc(t.name)}</div><div class=a>${by}${esc(t.artists)}</div>${t.msg?`<div class=dmsg>“${esc(t.msg)}”</div>`:''}${t.mine&&DEDICATIONS&&party?`<a class=ded onclick="dedicate(${id})">💬 ${t.msg?'Change message':'Add a message'}</a>`:''}</div><div class=actions>${btns}</div></div>`}
+  return `<div class="track${t.mine?' mine':''}"><div class=num>${i+1}</div><img src="${esc(t.image)}" alt="" loading=lazy><div class=meta><div class=t>${esc(t.name)}</div><div class=a>${by}${esc(t.artists)}</div></div><div class=actions>${btns}</div>${t.msg||(party&&canMsg(t))?`<div class=xtra>${quote(t)}${party&&canMsg(t)?`<button class="ded${t.mine?'':' quiet'}" onclick="openMsg(T[${id}])">💬 ${t.msg?'Edit comment':'Leave a comment'}</button>`:''}</div>`:''}</div>`}
+function quote(t){return t.msg?`<div class=dmsg>${esc(t.msg)}${t.msg_by?` <b>${esc(t.msg_by)}</b>`:''}</div>`:''}
 let npBase=null;
 function renderAdmin(){const a=$('#adminbar');if(!a)return;
   if(!Q||!Q.party||!Q.now){a.style.display='none';return}a.style.display='';
@@ -227,7 +310,7 @@ function renderNow(){const el=$('#np');if(!el)return;renderAdmin();renderFun();
   const n=Q.now;npBase={pos:n.position,dur:n.duration,at:Date.now(),playing:n.playing};
   el.innerHTML=`<div class="np${n.playing?'':' paused'}"><div class=bg style="background-image:url('${esc(n.image)}')"></div>
    <img src="${esc(n.image)}" alt=""><div class=meta><div class=lbl><span class=eq><b></b><b></b><b></b></span>${n.playing?'Now playing':'Paused'}</div>
-   <div class=t>${esc(n.title)}</div><div class=a>${esc(n.artist)}${n.by?' · added by <span class=by>'+esc(n.by)+'</span>':''}</div>${n.msg?`<div class=dmsg>“${esc(n.msg)}”</div>`:''}
+   <div class=t>${esc(n.title)}</div><div class=a>${esc(n.artist)}${n.by?' · added by <span class=by>'+esc(n.by)+'</span>':''}</div>${quote(n)}${canMsg(n)?`<button class="ded" onclick="openMsg(Object.assign({name:Q.now.title,artists:Q.now.artist},Q.now))">💬 ${n.msg?'Edit comment':'Leave a comment'}</button>`:''}
    <div class=bar><i id=npbar></i></div></div></div>`;tick()}
 function tick(){const b=$('#npbar');if(!b||!npBase||!npBase.dur)return;
   const p=npBase.pos+(npBase.playing?(Date.now()-npBase.at)/1000:0);b.style.width=Math.min(100,100*p/npBase.dur)+'%'}
@@ -235,15 +318,15 @@ setInterval(tick,1000);
 let qSig;
 function renderQueue(force){const el=$('#plist');if(!el||!Q)return;
   // skip the redraw when nothing changed, so the list doesn't flicker
-  const sig=JSON.stringify([Q.error,Q.party,(Q.upcoming||Q.tracks||[]).map(t=>[t.uri,t.votes,t.voted,t.mine,t.by,t.msg])]);
+  const sig=JSON.stringify([Q.error,Q.party,(Q.upcoming||Q.tracks||[]).map(t=>[t.uri,t.votes,t.voted,t.mine,t.by,t.msg,t.msg_by])]);
   if(!force&&sig===qSig&&el.querySelector('.track,.empty'))return;qSig=sig;
   if(Q.error){el.innerHTML=`<div class=empty>${esc(Q.error)}</div>`;return}
   if(Q.party){
-    $('#pnote').innerHTML=`Coming up next. 👍 the ones you love: songs with more votes jump the queue.`;
+    $('#pnote').className='bumpnote';$('#pnote').innerHTML='<span>👍</span><div><b>Bump your favourites</b>The songs with the most votes play first.</div>';
     $('#pcount').textContent=Q.upcoming_total?`(${Q.upcoming_total})`:'';
     el.innerHTML=Q.upcoming.length?Q.upcoming.map((t,i)=>qRow(t,i,true)).join(''):'<div class=empty>Nothing queued. Go and add something!</div>';
   }else{
-    $('#pnote').textContent='Everything on the playlist, in play order. You can remove songs you added.';
+    $('#pnote').className='sub';$('#pnote').textContent='Everything on the playlist, in play order. You can remove songs you added.';
     $('#pcount').textContent=Q.tracks.length?`(${Q.tracks.length})`:'';
     el.innerHTML=Q.tracks.length?Q.tracks.map((t,i)=>qRow(t,i,false)).join(''):'<div class=empty>Nothing yet. Be the first!</div>';
   }}
@@ -251,10 +334,11 @@ let alertT;
 let missed=0;
 async function loadQueue(){if(!$('#plist'))return;let n;try{n=await api('/api/queue')}catch(e){return}
   if(n.error&&Q&&!Q.error&&++missed<8)return;  // a blip: keep showing what we had
-  if(!n.error)missed=0;Q=n;if(Q.theme)Theme.apply(Q.theme);renderNow();renderSoon();
+  if(!n.error)missed=0;Q=n;if(Q.theme)Theme.apply(Q.theme);renderNow();renderSoon();if(view==='r'&&R&&!R.back)loadRecap(0);
   if(Q.alert&&Q.alert.t!==alertT){if(alertT!==undefined)toast(Q.alert.msg);alertT=Q.alert.t}else if(!Q.alert&&alertT===undefined)alertT=null;
   if(view==='p'||!$('#pcount').textContent)renderQueue();else if(Q.party)$('#pcount').textContent=Q.upcoming_total?`(${Q.upcoming_total})`:'';else if(!Q.error)$('#pcount').textContent=Q.tracks&&Q.tracks.length?`(${Q.tracks.length})`:''}
 
+if($('#plist')&&new URLSearchParams(location.search).get('view')==='recap')show('r');
 if($('#plist')){renderHello();renderAsk('');loadQueue();setInterval(()=>{if(!document.hidden)loadQueue()},5000);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)loadQueue()})}
 </script></body></html>

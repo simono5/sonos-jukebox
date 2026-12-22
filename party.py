@@ -39,10 +39,11 @@ class History:
             self.parties[-1]["songs"].append(dict(song, t=int(now)))
             self._save()
 
-    def set_reactions(self, uri, count):
+    def update(self, uri, **details):
+        """Add to what we know about the song that's playing."""
         with self.lock:
             if self.parties and self.parties[-1]["songs"][-1]["uri"] == uri:
-                self.parties[-1]["songs"][-1]["reactions"] = count
+                self.parties[-1]["songs"][-1].update(details)
                 self._save()
 
     def current(self, now=None):
@@ -62,16 +63,29 @@ class History:
         names = {s["gid"]: s["by"] for s in requested if s.get("by")}
         per_guest = Counter(s["gid"] for s in requested)
         dj = per_guest.most_common(1)
-        loved = max(songs, key=lambda s: s.get("votes", 0) * 2 + s.get("reactions", 0))
         artists = Counter((s.get("artists") or "").split(",")[0].strip() for s in songs)
         artist = next(((a, n) for a, n in artists.most_common(1) if a and n > 1), None)
         return {
             "songs": songs, "count": len(songs), "started": songs[0]["t"], "guests": len(per_guest),
             "minutes": round(sum(s.get("duration") or 0 for s in songs) / 60),
             "dj": (names.get(dj[0][0]) or "A mystery guest", dj[0][1]) if dj else None,
-            "loved": loved if loved.get("votes") or loved.get("reactions") else None,
-            "artist": artist, "reactions": sum(s.get("reactions", 0) for s in songs),
+            "favourites": favourites(songs), "artist": artist, "reactions": sum(s.get("reactions", 0) for s in songs),
         }
+
+
+def favourites(songs, most=5):
+    """The songs the room liked best, by emoji and votes. A song played twice is counted once, with everything it got."""
+    seen = {}
+    for s in songs:
+        f = seen.setdefault(s["uri"], dict(s, reactions=0, votes=0, emoji=Counter()))
+        f["reactions"] += s.get("reactions", 0)
+        f["votes"] += s.get("votes", 0)
+        f["emoji"].update(s.get("emoji") or {})
+    liked = [f for f in seen.values() if f["reactions"] or f["votes"]]
+    liked.sort(key=lambda f: (-(f["reactions"] + 2 * f["votes"]), f["t"]))  # a vote takes more thought than an emoji
+    for f in liked:
+        f["emoji"] = f["emoji"].most_common(3)
+    return liked[:most]
 
 
 class Reactions:

@@ -4,7 +4,7 @@
 
 It runs on your own Unraid server, NAS, Raspberry Pi or Windows PC, using Spotify.
 
-![The TV party screen at Christmas, with a song playing, what's up next, a QR code and emoji reactions](docs/tv.jpg)
+![The TV party screen at Christmas, with a guest's comment bouncing around the screen, what's up next and a QR code](docs/tv.jpg)
 
 ## Why you'll like it
 
@@ -14,16 +14,16 @@ It runs on your own Unraid server, NAS, Raspberry Pi or Windows PC, using Spotif
 - **It dresses up for the season**, from Christmas to Halloween, all by itself.
 - **It's yours.** No subscription, no ads, and it runs at home.
 
-![Three phone screens: searching with what's playing soon, song ideas from Claude, and the party recap](docs/phone.jpg)
+![Three phone screens: searching with what's playing soon, leaving a comment for the TV, and the party recap](docs/phone.jpg)
 
 ## Features
 
 **For guests**
 - Search songs, artists and albums, and see what's **playing soon** so nobody asks for the same thing twice.
-- Vote songs up the queue, and remove your own if you change your mind.
+- Tap **👍 Bump** to vote a song up the queue. The most votes plays first.
 - Send **emoji reactions** that float up the TV.
-- Add a **dedication** to your song. It shows on the TV when it plays.
-- Look back at the **party recap**: every song played, the DJ of the night and the crowd favourite.
+- Leave a **comment** with your song. When it plays, the comment gets its moment on the TV, then bounces around the screen with your name on it.
+- See the **party recap**: a chart of the crowd's favourite songs, ranked by emoji and votes, with an **Again** button to ask for them once more.
 
 **For the host**
 - Play, pause, skip and volume from the jukebox page. Only you see these.

@@ -26,7 +26,9 @@ h2{font-size:1.8vh;letter-spacing:.3em;text-transform:uppercase;color:var(--mute
 .q .n{font-size:2.1vh;color:var(--muted);width:3vh;text-align:right;flex:none;font-variant-numeric:tabular-nums}
 .q .m{min-width:0;flex:1}.q .t{font-size:2.35vh;font-weight:750;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .q .a{font-size:1.85vh;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.q .a b{color:var(--gold);font-weight:600}
-.q .v{font-size:2vh;color:var(--gold);font-weight:800;flex:none}
+.q .v{font-size:2.3vh;background:var(--gold);color:#17131f;font-weight:900;flex:none;padding:.55vh 1.3vh;border-radius:3vh}
+.q.up{animation:up 1.6s ease-out!important}@keyframes up{0%{transform:translateY(5vh);background:rgba(245,196,81,.55)}30%{transform:none}100%{background:rgba(245,196,81,0)}}
+.uph{display:flex;justify-content:space-between;align-items:center;gap:2vh;margin-bottom:1.2vh}.uph h2{margin:0}.uph span{font-size:1.9vh;font-weight:800;color:var(--gold);white-space:nowrap}
 @keyframes in{from{opacity:0;transform:translateX(2vh)}to{opacity:1;transform:none}}
 .join{display:flex;gap:2.4vh;align-items:center;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.12);border-radius:2.4vh;padding:2vh;backdrop-filter:blur(10px)}
 .join img{width:17vh;height:17vh;background:#fff;border-radius:1.4vh;padding:1vh;flex:none}
@@ -39,7 +41,7 @@ h2{font-size:1.8vh;letter-spacing:.3em;text-transform:uppercase;color:var(--mute
 .toast{position:fixed;top:4vh;left:50%;transform:translate(-50%,-3vh);opacity:0;background:rgba(20,22,30,.92);border:1px solid rgba(255,255,255,.15);padding:1.6vh 3vh;border-radius:2vh;font-size:2.4vh;transition:all .5s}
 .toast.show{opacity:1;transform:translate(-50%,0)}.toast b{color:var(--gold)}
 @media (orientation:portrait){.stage{grid-template-columns:1fr;align-content:center}.art,.bar,.times{width:min(70vw,40vh)}}
-.msg{font-size:2.7vh;font-style:italic;color:#fff;margin-top:1vh;overflow-wrap:anywhere}.msg:empty{display:none}
+#bubbles{position:fixed;top:0;left:0;right:0;bottom:0;z-index:4;pointer-events:none;overflow:hidden}
 .float{position:fixed;bottom:-9vh;font-size:7vh;z-index:5;pointer-events:none;animation:fl 5s ease-out forwards}
 @keyframes fl{0%{transform:translate3d(0,0,0) scale(.6);opacity:0}10%{opacity:1}70%{opacity:1}100%{transform:translate3d(var(--dx),-88vh,0) scale(1.15) rotate(var(--r));opacity:0}}
 #count{position:fixed;top:0;left:0;right:0;bottom:0;z-index:6;display:none;align-items:center;justify-content:center;flex-direction:column;text-align:center;font-weight:900;color:#fff;pointer-events:none}
@@ -49,14 +51,16 @@ h2{font-size:1.8vh;letter-spacing:.3em;text-transform:uppercase;color:var(--mute
 <div class=stage>
   <div class=now id=now><div class=idle>🎵 Jukebox</div></div>
   <div class=side>
-    <div><h2>Up next</h2><div id=up></div></div>
-    <div class=join><img src="/qr.svg" alt="QR code"><div><div class=big>Scan to add songs</div><div class=url>{{ link }}</div><div class=hint>Vote 👍 to bump songs up the queue</div></div></div>
+    <div><div class=uph><h2>Up next</h2><span>👍 Most votes plays first</span></div><div id=up></div></div>
+    <div class=join><img src="/qr.svg" alt="QR code"><div><div class=big>Scan to add songs<br>and 👍 bump them up</div><div class=url>{{ link }}</div></div></div>
   </div>
 </div>
+<div id=bubbles></div>
 <div id=count></div>
 <div class=toast id=toast></div>
 <script src="/static/report.js"></script>
-<script src="/static/themes.js?v=2"></script>
+<script src="/static/themes.js?v=3"></script>
+<script src="/static/bubble.js?v=1"></script>
 <script>Theme.apply({{ theme|tojson }})</script>
 <script>
 const $=s=>document.querySelector(s);
@@ -69,6 +73,14 @@ function toast(h){const t=$('#toast');t.innerHTML=h;t.classList.add('show');clea
 function tick(){if(!base||!base.dur)return;const p=Math.min(base.dur,base.pos+(base.playing?(Date.now()-base.at)/1000:0));
   const b=$('#bar');if(b)b.style.width=(100*p/base.dur)+'%';const c=$('#cur');if(c)c.textContent=fmt(p)}
 setInterval(tick,1000);
+/* a guest's message: centre stage, then bouncing round the screen until the song ends */
+let bub=null,bubKey='',trialT=0;
+function message(key,text,by,playing=true){if(trialT)return;if(key===bubKey){if(bub)bub.speed=playing?1:.12;return}
+  bubKey=key;if(bub){bub.stop();bub=null}if(!key)return;show(text,by)}
+function show(text,by){bub=new Bubble($('#bubbles'),{still:!Theme.moving(),corner:()=>Theme.celebrate(5)});bub.set(text,by);bub.reveal()}
+function trial(t){if(!t||t.t===trialT)return;clearTimeout(window._tt);trialT=t.t;if(bub)bub.stop();show(t.msg,t.by);
+  window._tt=setTimeout(()=>{trialT=0;if(bub)bub.stop();bub=null;bubKey='';load()},30000)}
+let lastTrial=null;
 async function load(){let d;try{d=await (await fetch('/api/queue')).json()}catch(e){return}
   if(d.error&&lastTrack)return;  // a blip: leave the screen as it is
   if(d.theme)Theme.apply(d.theme);
@@ -78,17 +90,19 @@ async function load(){let d;try{d=await (await fetch('/api/queue')).json()}catch
     const key=n.title+'|'+n.artist;
     if(key!==lastTrack){lastTrack=key;
       $('#now').innerHTML=`<img class=art src="${esc(n.image)}" alt=""><div class="lbl${n.playing?'':' paused'}" id=lbl><span class=eq><b></b><b></b><b></b></span><span id=state></span></div>
-        <div class=title>${esc(n.title)}</div><div class=artist>${esc(n.artist)}</div><div class=by>${n.by?(n.by==='Auto DJ'?'🤖 picked by the auto DJ':'🎧 added by '+esc(n.by)):''}</div><div class=msg id=dmsg></div>
+        <div class=title>${esc(n.title)}</div><div class=artist>${esc(n.artist)}</div><div class=by>${n.by?(n.by==='Auto DJ'?'🤖 picked by the auto DJ':'🎧 added by '+esc(n.by)):''}</div>
         <div class=bar><i id=bar></i></div><div class=times><span id=cur>0:00</span><span>${fmt(n.duration)}</span></div>`;
       setBg(n.image)}
-    $('#lbl').className='lbl'+(n.playing?'':' paused');$('#state').textContent=n.playing?'Now playing':'Paused';$('#dmsg').textContent=n.msg?'“'+n.msg+'”':'';
+    $('#lbl').className='lbl'+(n.playing?'':' paused');$('#state').textContent=n.playing?'Now playing':'Paused';message(n.msg?n.uri+n.msg+n.msg_by:'',n.msg,n.msg_by,n.playing);
     ups=d.upcoming;
-  }else if(!d.party&&d.tracks){lastTrack=null;$('#now').innerHTML=`<div class=idle>🎵 ${esc(d.playlist_name||'Jukebox')}</div><div class=artist style="margin-top:2vh">The party starts soon. Scan the code to add your songs!</div>`;ups=d.tracks}
+  }else if(!d.party&&d.tracks){lastTrack=null;message('');$('#now').innerHTML=`<div class=idle>🎵 ${esc(d.playlist_name||'Jukebox')}</div><div class=artist style="margin-top:2vh">The party starts soon. Scan the code to add your songs!</div>`;ups=d.tracks}
   // only redraw "Up next" when it actually changes, and only animate the new songs
-  const top=ups.slice(0,6),sig=JSON.stringify(top.map(t=>[t.uri,t.votes,t.by]));
+  const top=ups.slice(0,6),sig=JSON.stringify([top.map(t=>[t.uri,t.by]),ups.map(t=>t.votes)]);
   if(sig!==window._upSig){const before=window._upUris||new Set(),firstDraw=window._upSig===undefined;
+  const was=window._votes||{},bumped=firstDraw?null:ups.find(t=>t.votes>(was[t.uri]??1e9));window._votes=Object.fromEntries(ups.map(t=>[t.uri,t.votes||0]));
+  if(bumped)toast(`👍 <b>${esc(bumped.name)}</b> just got bumped!`);
   window._upSig=sig;window._upUris=new Set(top.map(t=>t.uri));
-  $('#up').innerHTML=top.map((t,i)=>`<div class=q style="${firstDraw||!before.has(t.uri)?'animation-delay:'+(i*60)+'ms':'animation:none'}"><div class=n>${i+1}</div><img src="${esc(t.image)}" alt=""><div class=m><div class=t>${esc(t.name)}</div><div class=a>${t.by?'<b>'+esc(t.by)+'</b> · ':''}${esc(t.artists)}</div></div>${t.votes?`<div class=v>👍 ${t.votes}</div>`:''}</div>`).join('')||'<div class=a style="font-size:2.4vh;color:var(--muted)">Nothing queued yet. Scan the code and add something!</div>';}
+  $('#up').innerHTML=top.map((t,i)=>`<div class="q${bumped&&bumped.uri===t.uri?' up':''}" style="${firstDraw||!before.has(t.uri)?'animation-delay:'+(i*60)+'ms':'animation:none'}"><div class=n>${i+1}</div><img src="${esc(t.image)}" alt=""><div class=m><div class=t>${esc(t.name)}</div><div class=a>${t.by?'<b>'+esc(t.by)+'</b> · ':''}${esc(t.artists)}</div></div>${t.votes?`<div class=v>👍 ${t.votes}</div>`:''}</div>`).join('')||'<div class=a style="font-size:2.4vh;color:var(--muted)">Nothing queued yet. Scan the code and add something!</div>';}
   if(d.alert&&d.alert.t!==window._alertT){if(window._alertT!==undefined||Date.now()/1000-d.alert.t<6)toast(esc(d.alert.msg));window._alertT=d.alert.t}
   // announce new songs as they arrive
   for(const t of ups){if(!seen.has(t.uri)){seen.add(t.uri);if(!first)Theme.passBy();if(!first&&t.by)toast(`<b>${esc(t.by)}</b> added ${esc(t.name)}`)}}
@@ -97,7 +111,7 @@ load();setInterval(load,4000);
 // emoji sent from phones float up the screen
 let pulse=-1;
 async function beat(){if(document.hidden)return;let d;try{d=await (await fetch('/api/pulse?after='+pulse)).json()}catch(e){return}
-  if(d.id==null)return;pulse=d.id;
+  if(d.id==null)return;pulse=d.id;if(d.trial&&d.trial.t!==lastTrial){lastTrial=d.trial.t;trial(d.trial)}
   d.items.slice(0,25).forEach((e,i)=>setTimeout(()=>{const f=document.createElement('div');f.className='float';f.textContent=e;
     f.style.left=4+Math.random()*88+'vw';f.style.setProperty('--dx',(Math.random()*16-8)+'vw');f.style.setProperty('--r',(Math.random()*50-25)+'deg');
     document.body.appendChild(f);setTimeout(()=>f.remove(),5100)},i*110))}

@@ -220,6 +220,45 @@ def test_dedications(w):
     assert queue(other)["upcoming"][0]["msg"] == ""
 
 
+def test_messages_carry_the_senders_name_and_the_host_can_change_any(w):
+    w.start(T[0], T[2])
+    p = w.phone()
+    w.add(p, T[1])
+    r = p.post("/api/dedicate", json={"uri": T[1], "msg": "Hello", "from": "Sarah"}).get_json()
+    assert r["name"] == "Sarah" and r["playing"] is False
+    w.fresh()
+    song = queue(p)["upcoming"][1]
+    assert (song["msg"], song["msg_by"], song["by"]) == ("Hello", "Sarah", "Sarah")
+    p.post("/api/name", json={"name": "Sal"})
+    w.fresh()
+    assert queue(p)["upcoming"][1]["msg_by"] == "Sal"
+    assert p.post("/api/dedicate", json={"uri": T[2], "msg": "x"}).status_code == 403  # came from the playlist
+    assert w.host.post("/api/dedicate", json={"uri": T[2], "msg": "Welcome!", "name": "Take On Me"}).status_code == 200
+    w.host.post("/api/dedicate", json={"uri": T[1], "msg": ""})
+    w.fresh()
+    assert [s["msg"] for s in queue(p)["upcoming"]] == ["Welcome!", ""]
+
+
+def test_a_message_is_shown_once_and_kept_in_the_recap(w):
+    w.start(T[0], T[1])
+    w.host.post("/api/dedicate", json={"uri": T[0], "msg": "For Mum", "from": "James"})
+    now, first = time.time(), w.app.sonos.now_playing("x")
+    w.app.track_song(first, now)
+    w.app.track_song(first, now + 21)
+    assert w.host.post("/api/dedicate", json={"uri": T[0], "msg": "For Mum & Dad"}).get_json()["playing"]
+    w.speaker.pos = 1
+    w.fresh()
+    w.app.track_song(w.app.sonos.now_playing("x"), now + 60)
+    assert w.app.META[T[0]]["msg"] == ""
+    assert w.phone().get("/api/recap").get_json()["songs"][0]["msg"] == "For Mum & Dad"
+
+
+def test_host_can_try_a_message(w):
+    assert w.phone().get("/api/pulse").get_json()["trial"] is None
+    w.host.post("/admin/api/try-message")
+    assert w.phone().get("/api/pulse").get_json()["trial"]["msg"]
+
+
 # ---------- recap ----------
 def test_recap_counts_only_songs_that_really_played(w):
     w.start(T[0], T[1])
@@ -231,12 +270,30 @@ def test_recap_counts_only_songs_that_really_played(w):
     w.app.track_song(np, now + 21)
     w.app.track_song(np, now + 60)
     assert w.app.HISTORY.recap()["count"] == 1
-    page = w.phone().get("/recap").data.decode()
-    assert "Dancing Queen" in page and "Save as" not in page
-    assert "Save as" in w.host.get("/recap").data.decode()
-    r = w.host.post("/admin/recap/save", data={"back": 0})
-    assert "Saved" in r.location and w.spotify.made[0][1:] == [T[0]]
-    assert w.phone().get("/recap?back=9").status_code == 200
+    d = w.phone().get("/api/recap").get_json()
+    assert d["day"] == "Tonight" and d["songs"][0]["name"] == "Dancing Queen" and "gid" not in d["songs"][0]
+    assert w.phone().post("/admin/api/recap/save", json={"back": 0}).status_code == 403
+    assert w.host.post("/admin/api/recap/save", json={"back": 0}).get_json()["ok"] and w.spotify.made[0][1:] == [T[0]]
+    assert w.phone().get("/api/recap?back=9").get_json()["empty"] and w.phone().get("/recap").location.endswith("view=recap")
+
+
+def test_favourites_are_ranked_by_emoji_and_can_be_asked_for_again(w):
+    w.start(T[0], T[1], T[2])
+    p, now = w.phone(), time.time()
+    for i, taps in enumerate(["🔥", "🔥🔥❤️", ""]):
+        w.speaker.pos = i
+        w.fresh()
+        np = w.app.sonos.now_playing("x")
+        w.app.track_song(np, now + i * 100)
+        w.app.track_song(np, now + i * 100 + 30)
+        for e in taps:
+            if e != "\ufe0f":
+                assert p.post("/api/react", json={"e": "❤️" if e == "❤" else e}).status_code == 200
+    favs = p.get("/api/recap").get_json()["favourites"]
+    assert [f["name"] for f in favs] == ["Africa", "Dancing Queen"]
+    assert favs[0]["emoji"] == [["🔥", 2], ["❤️", 1]]
+    w.fresh()
+    assert w.add(p, favs[0]["uri"]).get_json()["ok"] and w.titles()[-1] == "Africa"
 
 
 def test_history_splits_parties_and_survives_a_restart(tmp_path):
@@ -247,7 +304,7 @@ def test_history_splits_parties_and_survives_a_restart(tmp_path):
     h = party.History(str(tmp_path / "h.json"))
     assert len(h.parties) == 2
     r = h.recap(1)
-    assert r["dj"] == ("Jo", 2) and r["loved"]["title"] == "A" and r["artist"] == ("X", 2)
+    assert r["dj"] == ("Jo", 2) and r["favourites"][0]["title"] == "A" and r["artist"] == ("X", 2)
 
 
 # ---------- Claude ----------
@@ -303,7 +360,7 @@ def test_pin_guessing_is_stopped_and_changing_it_logs_others_out(w):
 def test_guest_pin(w):
     w.app.CFG["guest_pin"] = "12é4"
     p = w.phone()
-    assert p.get("/api/search?q=x").status_code == 403 and p.get("/recap").status_code == 302
+    assert p.get("/api/search?q=x").status_code == 403 and p.get("/api/recap").status_code == 403
     assert "wrong" in p.post("/guest-pin", data={"pin": "nope"}).location
     p.post("/guest-pin", data={"pin": "12é4"})
     assert p.get("/api/search?q=africa").status_code == 200
@@ -333,7 +390,7 @@ def test_every_page_renders(w):
     w.start(T[0], T[1])
     for look in [""] + [t[0] for t in w.app.THEMES]:
         w.host.post("/admin/theme", data={"theme": look, "theme_message": "<script>x</script>"})
-        for url in ("/", "/tv", "/admin", "/recap", "/admin/logs", "/admin/logs?all=1", "/admin/logs/download", "/qr.svg", "/manifest.webmanifest"):
+        for url in ("/", "/tv", "/admin", "/?view=recap", "/api/recap", "/admin/logs", "/admin/logs?all=1", "/admin/logs/download", "/qr.svg", "/manifest.webmanifest"):
             r = w.host.get(url)
             assert r.status_code == 200, url
             assert b"<script>x</script>" not in r.data
@@ -383,3 +440,15 @@ def test_blocked_search_falls_back_to_songs_we_know(w):
     d = w.phone().get("/api/search?q=africa").get_json()
     assert d["songs"][0]["uri"] == T[1] and "slow down" in d["note"]
     assert w.phone().get("/api/search?q=wonderwall").status_code == 503
+
+
+def test_voting_says_where_the_song_ended_up(w):
+    w.start(T[0], T[1], T[2], T[6])
+    r = w.phone().post("/api/vote", json={"uri": T[6]}).get_json()
+    assert (r["voted"], r["moved"], r["place"]) == (True, True, 1)
+    w.fresh()
+    r = w.phone().post("/api/vote", json={"uri": T[2]}).get_json()
+    assert (r["moved"], r["place"]) == (True, 2)
+    w.fresh()
+    r = w.phone().post("/api/vote", json={"uri": T[6]}).get_json()
+    assert (r["moved"], r["place"]) == (False, 1)

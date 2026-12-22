@@ -79,7 +79,7 @@ import party
 import sonos_ctl as sonos
 from jukebox_log import clean, log
 
-VERSION = "1.5.1"
+VERSION = "1.6"
 
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
 PORT = int(os.environ.get("PORT", 8185))
@@ -696,7 +696,8 @@ def decorate(item, me):
     m = _entry(uri) if uri else {}
     votes = m.get("votes", [])
     item.update(uri=uri, by=m.get("by") or "", mine=bool(m.get("gid")) and m.get("gid") == me,
-                votes=len(votes), voted=me in votes, msg=(m.get("msg") or "") if CFG["dedications"] else "")
+                votes=len(votes), voted=me in votes, msg=(m.get("msg") or "") if CFG["dedications"] else "",
+                msg_by=(m.get("msg_by") or "") if CFG["dedications"] else "")
     return item
 
 
@@ -796,9 +797,14 @@ def recent_alert():
 
 
 # ---------- what's been played, reactions and skipping ----------
-SONG = {"uri": None, "since": 0, "noted": False, "votes": 0, "reactions": 0}
+SONG = {"uri": None, "since": 0, "noted": False, "votes": 0, "reactions": 0, "emoji": {}}
 SKIP = {"uri": None, "gids": set()}
 PLAYED_AFTER = 20  # seconds: anything skipped sooner doesn't count as played
+
+
+def note_reactions():
+    if SONG["noted"] and SONG["reactions"]:
+        HISTORY.update(SONG["uri"], reactions=SONG["reactions"], emoji=dict(SONG["emoji"]))
 
 
 def track_song(np, now=None):
@@ -806,19 +812,25 @@ def track_song(np, now=None):
     now = now or time.time()
     uri = f"spotify:track:{np['track_id']}" if np.get("track_id") else None
     if uri != SONG["uri"]:
+        note_reactions()  # the final score for the one that's just finished
         with meta_lock:
             m = META.get(uri) or {}
             votes = len(m.get("votes") or [])
             if votes:  # it's had its turn, so the votes have done their job
                 m["votes"] = []
+            old = META.get(SONG["uri"]) if SONG["noted"] else None
+            if old and old.get("msg"):  # it's been seen, so it doesn't come back if the song's played again
+                old["msg"] = old["msg_by"] = ""
+            if votes or old:
                 save_meta()
-        SONG.update(uri=uri, since=now, noted=False, votes=votes, reactions=0)
+        SONG.update(uri=uri, since=now, noted=False, votes=votes, reactions=0, emoji={})
     if uri and np["playing"] and not SONG["noted"] and now - SONG["since"] >= PLAYED_AFTER:
         m = _entry(uri)
         HISTORY.add({"uri": uri, "title": np["title"], "artists": np["artist"],
                      "image": m.get("image") or art_link(np["art"]),
                      "by": m.get("by", ""), "gid": m.get("gid"), "duration": np["duration"],
-                     "votes": SONG["votes"], "reactions": SONG["reactions"]}, now)
+                     "votes": SONG["votes"], "reactions": SONG["reactions"], "emoji": dict(SONG["emoji"]),
+                     "msg": m.get("msg", ""), "msg_by": m.get("msg_by", "")}, now)
         SONG["noted"] = True
 
 
@@ -869,8 +881,9 @@ def api_react():
         return jsonify(error="Steady on! 😅"), 429
     if SONG["uri"]:
         SONG["reactions"] += 1
-        if SONG["noted"] and SONG["reactions"] % 5 == 1:  # no need to write to disk for every tap
-            HISTORY.set_reactions(SONG["uri"], SONG["reactions"])
+        SONG["emoji"][emoji] = SONG["emoji"].get(emoji, 0) + 1
+        if SONG["reactions"] % 5 == 1:  # no need to write to disk for every tap
+            note_reactions()
     return jsonify(ok=True)
 
 
@@ -882,68 +895,97 @@ def api_pulse():
     except ValueError:
         after = -1
     last, items = REACTIONS.since(after)
-    return jsonify(id=last, items=items if after >= 0 and after <= last else [])
+    trial = TRIAL if time.time() - TRIAL["t"] < 6 else None
+    return jsonify(id=last, items=items if after >= 0 and after <= last else [], trial=trial)
+
+
+TRIAL = {"t": 0, "msg": "", "by": ""}
+
+
+@app.post("/admin/api/try-message")
+@admin_required
+def try_message():
+    """Show a pretend message on the TV, so the host can see what guests will get."""
+    TRIAL.update(t=time.time(), msg="This is what a comment looks like! 🎉", by=guest_name() or "your host")
+    return jsonify(ok=True)
 
 
 @app.post("/api/dedicate")
 @guest_api
 def api_dedicate():
-    """A few words to go with a song you added. They show on the TV when it plays."""
+    """A message to go with a song you added (or any song, for the host). It bounces round the TV when it plays."""
     if not CFG["dedications"]:
-        return jsonify(error="Dedications are switched off."), 409
+        return jsonify(error="Comments are switched off."), 409
     body = payload()
     uri, msg = str(body.get("uri") or ""), clean(body.get("msg"), 80)
-    me = guest_id()
+    me, host = guest_id(), is_admin()
+    if not re.match(r"^spotify:track:[A-Za-z0-9]{1,40}$", uri):
+        return jsonify(error="That isn't a song."), 400
+    if isinstance(body.get("from"), str):
+        set_name(body["from"])
     with meta_lock:
         m = META.get(uri)
-        if not m or (m.get("gid") != me and not is_admin()):
+        if not host and (not m or m.get("gid") != me):
             return jsonify(error="You can only do that for songs you added."), 403
-        m["msg"] = msg
+        if not m:  # the host, on a song that came from the playlist
+            m = META[uri] = {"gid": None, "by": "", "t": int(time.time()), "votes": [],
+                             "title": clean(body.get("name"), 200), "artists": clean(body.get("artists"), 200), "image": ""}
+        m["msg"], m["msg_by"] = msg, guest_name() if msg else ""
         save_meta()
-    if msg:
-        log.info("%s dedicated %s: %s", who(), m.get("title") or uri, msg)
-    return jsonify(ok=True, msg=msg)
+    playing = SONG["uri"] == uri
+    if playing and SONG["noted"]:
+        HISTORY.update(uri, msg=msg, msg_by=m["msg_by"])
+    log.info("%s %s the comment on %s%s", who(), "set" if msg else "removed", m.get("title") or uri, f": {msg}" if msg else "")
+    return jsonify(ok=True, msg=msg, name=guest_name(), playing=playing)
 
 
 @app.get("/recap")
 def recap():
-    if not guest_allowed():
-        return redirect(url_for("index"))
+    """The recap is a tab on the jukebox. This keeps the short address working."""
+    return redirect(url_for("index", view="recap"))
+
+
+@app.get("/api/recap")
+@guest_api
+def api_recap():
     try:
         back = max(0, int(request.args.get("back", 0)))
     except ValueError:
         back = 0
-    if SONG["uri"]:
-        HISTORY.set_reactions(SONG["uri"], SONG["reactions"])
+    note_reactions()
     data = HISTORY.recap(back)
-    day = time.strftime("%A %d %B", time.localtime(data["started"])).replace(" 0", " ") if data else ""
-    return render_template("recap.html", r=data, day=day, back=back, older=back + 1 < len(HISTORY.parties),
-                           theme=theme_now(), is_admin=is_admin(), msg=request.args.get("msg"),
-                           clock=lambda t: time.strftime("%H:%M", time.localtime(t)))
+    if not data:
+        return jsonify(empty=True)
+
+    def show(x):
+        return {"uri": x["uri"], "name": x["title"], "artists": x["artists"], "image": x.get("image", ""), "by": x.get("by", ""),
+                "votes": x.get("votes", 0), "reactions": x.get("reactions", 0), "emoji": x.get("emoji") or [],
+                "msg": x.get("msg", ""), "msg_by": x.get("msg_by", ""), "at": time.strftime("%H:%M", time.localtime(x["t"]))}
+    day = time.strftime("%A %d %B", time.localtime(data["started"])).replace(" 0", " ")
+    return jsonify(dict(data, songs=[show(x) for x in reversed(data["songs"])], favourites=[show(x) for x in data["favourites"]],
+                        day="Tonight" if back == 0 and HISTORY.current() else day, back=back, older=back + 1 < len(HISTORY.parties)))
 
 
-@app.post("/admin/recap/save")
+@app.post("/admin/api/recap/save")
 @admin_required
 def recap_save():
     """Turn a party into a Spotify playlist of its own."""
     try:
-        back = max(0, int(request.form.get("back") or 0))
-    except ValueError:
-        back = 0
-    data = HISTORY.recap(back)
+        data = HISTORY.recap(max(0, int(payload().get("back") or 0)))
+    except (ValueError, TypeError):
+        data = None
     if not data:
-        return redirect(url_for("recap"))
+        return jsonify(error="There's nothing to save yet."), 404
     name = time.strftime("Party, %d %B %Y", time.localtime(data["started"])).replace(", 0", ", ")
     uris = list(dict.fromkeys(x["uri"] for x in data["songs"]))
     p = sp("POST", "/me/playlists", json={"name": name, "public": False, "description": "Everything we played, from the Sonos Jukebox"})
     ok = p.status_code in (200, 201)
     for i in range(0, len(uris) if ok else 0, 50):
         ok = ok and sp("POST", f"/playlists/{p.json()['id']}/items", json={"uris": uris[i:i + 50]}).status_code in (200, 201)
-    if ok:
-        log.info("party saved as the playlist %s", name)
-    msg = f"Saved to Spotify as “{name}”." if ok else \
-        busy_message("playlist") if spotify_busy("playlist") else "Spotify wouldn't save it. The log has the details."
-    return redirect(url_for("recap", back=back, msg=msg))
+    if not ok:
+        return jsonify(error=busy_message("playlist") if spotify_busy("playlist") else "Spotify wouldn't save it. The log has the details."), 502
+    log.info("party saved as the playlist %s", name)
+    return jsonify(ok=True, name=name)
 
 
 # ---------- auto DJ ----------
@@ -1177,19 +1219,24 @@ def guest_pin():
     return redirect(url_for("index"))
 
 
+def set_name(name):
+    name, me = clean(name, 24), guest_id()
+    if name != guest_name():
+        session["name"] = name
+        with meta_lock:  # rename the guest's earlier songs and messages too
+            for m in META.values():
+                if m.get("gid") == me:
+                    m["by"] = name
+                    if m.get("msg"):
+                        m["msg_by"] = name
+            save_meta()
+    return name
+
+
 @app.post("/api/name")
 @guest_api
 def api_name():
-    name = clean(payload().get("name"), 24)
-    session["name"] = name
-    guest_id()
-    me = session["gid"]
-    with meta_lock:  # rename the guest's earlier songs too
-        for m in META.values():
-            if m.get("gid") == me:
-                m["by"] = name
-        save_meta()
-    return jsonify(ok=True, name=name)
+    return jsonify(ok=True, name=set_name(payload().get("name")))
 
 
 @app.get("/api/queue")
@@ -1544,15 +1591,18 @@ def api_vote():
             votes.append(me) if voted else votes.remove(me)
             count = len(votes)
             save_meta()
+        place, moved = None, False
         if voted:
             # move it in front of the first song that has fewer votes
+            place = ups.index(mine) + 1
             target = next((i for i in ups if i["index"] < mine["index"] and i["votes"] < count), None)
             if target:
                 try:
                     sonos.move(CFG["room_ip"], mine["index"], target["index"])
+                    place, moved = ups.index(target) + 1, True
                 except Exception as e:
                     log.warning("sonos vote move: %s", e)
-    return jsonify(ok=True, voted=voted)
+    return jsonify(ok=True, voted=voted, place=place, moved=moved)
 
 
 # ---------- admin ----------
