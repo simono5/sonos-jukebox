@@ -90,7 +90,7 @@ input[type=range]{padding:0;accent-color:var(--accent)}.btns{display:flex;gap:10
   <label>Max songs per person per hour (0 = no limit)</label><input name=max_per_hour type=number min=0 value="{{ cfg.max_per_hour }}">
   <label class=check><input type=checkbox name=block_duplicates {% if cfg.block_duplicates %}checked{% endif %}> Block songs that are already coming up</label>
   <label class=check><input type=checkbox name=block_explicit {% if cfg.block_explicit %}checked{% endif %}> Block explicit songs (family-friendly mode)</label>
-  <label class=check><input type=checkbox name=lock_on {% if cfg.lock_on %}checked{% endif %}> 🔒 Party lock: if anyone plays something else on the party speakers (Spotify, AirPlay, the Sonos app), switch straight back to the party. Turn this off if <i>you</i> want to play something else.</label>
+  <label class=check><input type=checkbox name=lock_on {% if cfg.lock_on %}checked{% endif %}><span><b>🔒 Party lock</b><br><small>If a guest takes over the party speakers with Spotify, AirPlay or the Sonos app, the jukebox switches straight back. The TV is never affected.</small></span></label>
   <label>Starting volume when the party starts (0 = leave as it is)</label><input name=start_volume type=number min=0 max=100 value="{{ cfg.start_volume if cfg.start_volume is not none else 20 }}">
   <label>Volume cap during the party (0 = no cap)</label><input name=max_volume type=number min=0 max=100 value="{{ cfg.max_volume }}">
   <label>Guest link for the QR code (leave blank to work it out automatically)</label><input name=guest_url value="{{ cfg.guest_url }}" placeholder="{{ link }}">
