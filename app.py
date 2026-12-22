@@ -77,7 +77,7 @@ import jukebox_log
 import sonos_ctl as sonos
 from jukebox_log import clean, log
 
-VERSION = "1.4"
+VERSION = "1.4.1"
 
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
 PORT = int(os.environ.get("PORT", 8185))
@@ -1294,8 +1294,9 @@ def admin():
         except NotConnected as e:
             error, connected = str(e), False
         except SpotifyBusy:
-            error = busy_message("playlist")
-    return render_template("admin.html", cfg=CFG, connected=connected, playlists=playlists,
+            error, tracks = busy_message("playlist"), None  # None: we don't know what's on it
+    waiting = [_entry(p["uri"]) for p in list(PENDING) if p["playlist"] == CFG["playlist_id"]]
+    return render_template("admin.html", waiting=waiting, cfg=CFG, connected=connected, playlists=playlists,
                            tracks=tracks, error=error, setup_ok=bool(CFG["client_id"] and CFG["client_secret"]),
                            redirect_uri=REDIRECT_URI, msg=request.args.get("msg"),
                            party=party_on(), link=guest_link(), lock=LOCK, themes=THEMES,

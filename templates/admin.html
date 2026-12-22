@@ -125,12 +125,15 @@ input[type=range]{padding:0;accent-color:var(--accent)}.btns{display:flex;gap:10
 </form>
 
 {% if cfg.playlist_id %}
-<h2>8 · Songs on the playlist ({{ tracks|length }})</h2>
+<h2>8 · Songs saved to the playlist{% if tracks is not none %} ({{ tracks|length }}){% endif %}</h2>
+<p class=sub>This is the saved list in Spotify, not what's playing. For tonight's queue, see <b>Up next</b> on the <a href="/">jukebox</a>.</p>
+{% if waiting %}<div class="card pad"><b>⏳ Waiting to be saved ({{ waiting|length }})</b>{% for w in waiting %}<div class=a style="margin-top:6px">{{ w.title or 'A song' }}{% if w.artists %} · {{ w.artists }}{% endif %}</div>{% endfor %}<p class=sub style="margin:10px 0 0">They're still in the queue. They'll be added to the playlist as soon as Spotify allows it.</p></div>{% endif %}
 <div class=card>
+  {% if tracks is none %}<div class=empty>Can't show the playlist just now. {{ error }}<br>Nothing has been lost.</div>{% else %}
   {% for t in tracks %}
   <div class=track><img src="{{ t.image }}" alt="" loading=lazy><div class=meta><div class=t>{{ t.name }}</div><div class=a>{% if t.by %}<span class=by>{{ t.by }}</span> · {% endif %}{{ t.artists }}</div></div>
     <form method=post action="/admin/remove"><input type=hidden name=uri value="{{ t.uri }}"><button class="danger small">Remove</button></form></div>
-  {% else %}<div class=empty>Empty.</div>{% endfor %}
+  {% else %}<div class=empty>Empty.</div>{% endfor %}{% endif %}
 </div>
 {% if tracks %}<form method=post action="/admin/clear" onsubmit="return confirm('Remove every song from the playlist?')"><button class=danger>Empty the whole playlist</button></form>{% endif %}
 {% endif %}
