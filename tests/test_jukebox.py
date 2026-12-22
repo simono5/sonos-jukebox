@@ -358,3 +358,28 @@ def test_secrets_never_reach_the_log(w):
     w.app.log.error("oops sk-ant-very-secret https://x/?code=abcdef&state=1")
     text = w.app.jukebox_log.full_text()
     assert "very-secret" not in text and "abcdef" not in text and re.search(r"oops \[hidden\]", text)
+
+
+def test_artist_search_is_cheap_and_never_uses_the_artist_pages(w):
+    d = w.phone().get("/api/search?q=abba").get_json()
+    assert d["artist"]["name"] == "ABBA" and d["popular"][0]["name"] == "Dancing Queen"
+    assert [len(d[k]) for k in ("albums", "singles", "compilations")] == [1, 1, 1]
+    assert [p for _, p in w.spotify.calls] == ["/search"] * 3
+    w.phone().get("/api/search?q=ABBA")
+    assert len(w.spotify.calls) == 3
+
+
+def test_one_kind_of_block_leaves_the_others_working(w):
+    for area in ("artists", "albums", "playlist"):
+        w.app.BUSY[area] = time.time() + 40000
+    assert w.phone().get("/api/search?q=abba").get_json()["songs"] is not None
+    assert "Opening albums" in w.phone().get("/api/album/abcdefghijkl").get_json()["error"]
+
+
+def test_blocked_search_falls_back_to_songs_we_know(w):
+    w.start(T[0])
+    w.add(w.phone(), T[1])
+    w.spotify.blocked.add("search")
+    d = w.phone().get("/api/search?q=africa").get_json()
+    assert d["songs"][0]["uri"] == T[1] and "slow down" in d["note"]
+    assert w.phone().get("/api/search?q=wonderwall").status_code == 503

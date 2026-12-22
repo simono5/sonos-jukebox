@@ -139,7 +139,7 @@ async function askClaude(q){clearTimeout(typing);const my=++searchSeq;$('#q').va
 
 /* ---------- search ---------- */
 function renderSearch(d){
-  let h='';
+  let h=d.note?`<p class=sub>${esc(d.note)}</p>`:'';
   if(d.artist){h+=`<div class=artist><img src="${esc(d.artist.image)}" alt=""><div><div class=n>${esc(d.artist.name)}</div><small>Artist</small></div></div>`}
   if(d.popular.length){h+=`<h2>Popular${d.artist?' · '+esc(d.artist.name):''}</h2><div class=card>${d.popular.map(t=>row(t)).join('')}</div>`}
   if(d.albums.length){h+=`<h2>Albums</h2><div class=albums>${d.albums.map(albumTile).join('')}</div>`}
@@ -174,7 +174,7 @@ if(f){
   f.onsubmit=e=>{e.preventDefault();clearTimeout(typing);const q=$('#q').value.trim();if(q){$('#q').blur();search(q)}};
   $('#q').addEventListener('input',e=>{clearTimeout(typing);const q=e.target.value.trim();
     if(!q){searchSeq++;$('#results').innerHTML='';renderAsk('');return}
-    if(q.length>=2)typing=setTimeout(()=>search(q),800)});
+    if(q.length>=3)typing=setTimeout(()=>search(q),900)});
 }
 
 /* ---------- add / remove / vote ---------- */

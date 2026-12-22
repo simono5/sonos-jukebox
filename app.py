@@ -79,7 +79,7 @@ import party
 import sonos_ctl as sonos
 from jukebox_log import clean, log
 
-VERSION = "1.5"
+VERSION = "1.5.1"
 
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
 PORT = int(os.environ.get("PORT", 8185))
@@ -402,12 +402,13 @@ class SpotifyBusy(Exception):
         self.area = area
 
 
-# Spotify limits playlists and searching separately: one can be blocked while the other works
-BUSY = {"playlist": 0, "search": 0}
+# Spotify limits each kind of request separately: one can be blocked while the others work
+BUSY = {"playlist": 0, "search": 0, "albums": 0, "artists": 0}
 
 
 def area_of(path):
-    return "search" if path.startswith(("/search", "/artists", "/albums", "/tracks")) else "playlist"
+    kind = path.split("/")[1]
+    return {"search": "search", "tracks": "search", "albums": "albums", "artists": "artists"}.get(kind, "playlist")
 
 
 def spotify_busy(area):
@@ -416,8 +417,8 @@ def spotify_busy(area):
 
 def busy_message(area):
     return "Spotify has asked the jukebox to slow down. " + \
-        ("Searching" if area == "search" else "The playlist") + " should work again after " + \
-        time.strftime("%H:%M", time.localtime(BUSY[area] + 60)) + "."
+        {"search": "Searching", "albums": "Opening albums", "artists": "Artist pages"}.get(area, "The playlist") + \
+        " should work again after " + time.strftime("%H:%M", time.localtime(BUSY[area] + 60)) + "."
 
 
 def _busy_response():
@@ -467,10 +468,10 @@ get_cache = {}  # (path, params) -> (time, answer)
 
 
 def _get(path, **params):
-    """Look something up in Spotify's catalogue. Answers are kept for an hour, so popular searches cost nothing."""
+    """Look something up in Spotify's catalogue. Answers are kept for hours, so popular searches cost nothing."""
     key = (path, tuple(sorted(params.items())))
     hit = get_cache.get(key)
-    if hit and time.time() - hit[0] < 3600:
+    if hit and time.time() - hit[0] < 6 * 3600:
         return hit[1]
     r = sp("GET", path, params=params)
     if r.status_code == 429:
@@ -1209,6 +1210,17 @@ def api_queue():  # read-only, so the TV screen works even with a guest PIN
     return jsonify(party=False, tracks=tracks, playlist_name=CFG["playlist_name"], theme=theme_now())
 
 
+def known_songs(q):
+    """Songs from past parties that match, for when Spotify won't let us search."""
+    words, out = q.lower().split(), []
+    with meta_lock:
+        for uri, m in META.items():
+            if m.get("title") and all(x in f"{m['title']} {m.get('artists', '')}".lower() for x in words):
+                out.append({"uri": uri, "name": m["title"], "artists": m.get("artists", ""), "album": "",
+                            "image": m.get("image", ""), "explicit": False})
+    return out[:30] if not CFG["block_explicit"] else []  # can't check them just now
+
+
 @app.get("/api/search")
 @guest_api
 def api_search():
@@ -1217,16 +1229,21 @@ def api_search():
         return jsonify(artist=None, popular=[], albums=[], compilations=[], singles=[], songs=[])
     key = q.lower()
     hit = search_cache.get(key)
-    if hit and time.time() - hit[0] < 300:
+    if hit and time.time() - hit[0] < 3600:
         return jsonify(hit[1])
 
-    jobs = [pool.submit(_search, q, "artist,album,track", 0)] + \
-           [pool.submit(_search, q, "track", o) for o in (10,)]
-    first, *more = [j.result() for j in jobs]
+    try:
+        first = _search(q, "artist,album,track", 0)
+    except SpotifyBusy:
+        known = known_songs(q)
+        if not known:
+            raise
+        return jsonify(artist=None, popular=[], albums=[], compilations=[], singles=[], songs=known, next_offset=None,
+                       note=busy_message("search") + " Until then, here's what we already know about.")
     if not first:
         return jsonify(error="Search failed. Try again."), 502
 
-    artist, popular, comp_items, single_items = None, [], [], []
+    artist, popular, album_items, comp_items, single_items = None, [], [], [], []
     artists = (first.get("artists") or {}).get("items", [])
     top = artists[0] if artists else None
     qn = _norm(q)
@@ -1235,18 +1252,22 @@ def api_search():
         artist = {"id": top["id"], "name": top["name"], "image": images[-1]["url"] if images else ""}
         # Spotify blocks "top tracks" for personal apps, so search the artist's
         # own songs instead: Spotify ranks the popular ones first.
-        aq = f'artist:"{top["name"]}"'
-        base = f"/artists/{top['id']}/albums"
-        pj = [pool.submit(_search, aq, "track", o) for o in (0, 10)]
-        aj = [pool.submit(_get, base, include_groups="album", limit=10, offset=o, market=MARKET) for o in (0, 10)]
-        cj = [pool.submit(_get, base, include_groups="compilation", limit=10, offset=o, market=MARKET) for o in (0,)]
-        sj = [pool.submit(_get, base, include_groups="single", limit=10, offset=o, market=MARKET) for o in (0,)]
-        pop = [t for j in pj for t in (j.result().get("tracks") or {}).get("items", [])
-               if t and any(a["id"] == top["id"] for a in t.get("artists", []))]
-        popular = _dedupe([track_summary(t) for t in pop])[:20]
-        album_items = [x for j in aj for x in j.result().get("items", [])]
-        comp_items = [x for j in cj for x in j.result().get("items", [])]
-        single_items = [x for j in sj for x in j.result().get("items", [])]
+        # One request brings songs and albums together. (Asking for the artist's albums directly took
+        # four more, and Spotify blocks that for hours if it's asked too often.)
+        def theirs(items):
+            return [x for x in items or [] if x and any(a["id"] == top["id"] for a in x.get("artists", []))]
+        pages = []
+        for offset in (0, 10):
+            try:
+                pages.append(_search(f'artist:"{top["name"]}"', "album,track", offset))
+            except SpotifyBusy:
+                break  # the main results are still worth showing
+        popular = _dedupe([track_summary(t) for p in pages for t in theirs((p.get("tracks") or {}).get("items"))])[:20]
+        found = theirs((first.get("albums") or {}).get("items")) + \
+            [a for p in pages for a in theirs((p.get("albums") or {}).get("items"))]
+        kinds = {"compilation": comp_items, "single": single_items}
+        for a in found:
+            kinds.get(a.get("album_type"), album_items).append(a)
     else:
         album_items = (first.get("albums") or {}).get("items", [])
 
@@ -1260,11 +1281,11 @@ def api_search():
                 out.append(album_summary(a))
         return out
 
-    songs = _tracks_from(first) + [t for m in more for t in _tracks_from(m)]
+    songs = _tracks_from(first)
     seen = {(_norm(t["name"]), _norm(t["artists"])) for t in popular}
     result = dict(artist=artist, popular=popular, albums=unique(album_items),
                   compilations=unique(comp_items), singles=unique(single_items),
-                  songs=_dedupe(songs, seen), next_offset=20)
+                  songs=_dedupe(songs, seen), next_offset=10)
     if len(search_cache) > 300:
         search_cache.clear()
     search_cache[key] = (time.time(), result)
@@ -1276,12 +1297,12 @@ def api_search():
 def api_more_songs():
     q = (request.args.get("q") or "").strip()[:100]
     try:
-        offset = max(0, min(int(request.args.get("offset", 20)), 900))
+        offset = max(0, min(int(request.args.get("offset", 10)), 900))
     except ValueError:
-        offset = 20
-    pages = [pool.submit(_search, q, "track", offset + i * 10) for i in range(3)]
+        offset = 10
+    pages = [pool.submit(_search, q, "track", offset + i * 10) for i in range(2)]
     songs = [t for p in pages for t in _tracks_from(p.result())]
-    return jsonify(songs=songs, next_offset=offset + 30 if songs else None)
+    return jsonify(songs=songs, next_offset=offset + 20 if songs else None)
 
 
 ask_cache = {}  # words -> (time, songs)

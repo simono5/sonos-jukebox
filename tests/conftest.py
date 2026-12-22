@@ -156,7 +156,11 @@ class Spotify:
             q = params["q"].lower()
             words = q.replace('track:"', "").replace('artist:"', "").replace('"', "").split()
             hits = [u for u, (n, a) in SONGS.items() if all(w in f"{n} {a}".lower() for w in words)]
-            return Reply(200, {"tracks": {"items": [track(u) for u in hits]}, "artists": {"items": []}, "albums": {"items": []}})
+            who = next((a for _, a in SONGS.values() if "," not in a and a.lower() == " ".join(words).replace("artist:", "")), None)
+            albums = [{"id": f"al{k}", "name": f"{who} {k}", "album_type": k, "artists": [{"id": who, "name": who}]}
+                      for k in ("album", "single", "compilation")] if who else []
+            return Reply(200, {"tracks": {"items": [track(u) for u in hits]}, "albums": {"items": albums},
+                               "artists": {"items": [{"id": who, "name": who}] if who else []}})
         if path.startswith("/albums/") and path.endswith("/tracks"):
             return Reply(200, {"items": [track("spotify:track:b")], "next": None})
         if path.startswith("/albums/"):
@@ -208,7 +212,7 @@ def w(monkeypatch):
     for d in (j.META, j.recent_adds, j.search_cache, j.get_cache, j.ask_cache, j.ask_times, j.PENDING, sonos._cache,
               j.admin_tries.fails, j.guest_tries.fails, j.HISTORY.parties, j.REACTIONS.sent):
         d.clear()
-    j.BUSY.update(playlist=0, search=0)
+    j.BUSY.update({k: 0 for k in j.BUSY})
     j.PLAYLIST.update(id=None, t=0, tracks=None)
     j.ask_day.update(day="", count=0)
     j.LOCK.update(pos=1, size=0, elapsed=(0, 0), members=None, last_fix=0, event=None)
