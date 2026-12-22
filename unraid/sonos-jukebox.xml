@@ -9,11 +9,22 @@
   <Privileged>false</Privileged>
   <Support>https://github.com/simono5/sonos-jukebox/issues</Support>
   <Project>https://github.com/simono5/sonos-jukebox</Project>
-  <Overview>A party jukebox for Sonos and Spotify. Guests scan a QR code and add songs from their phone browser - no app or Spotify account needed. Songs go straight into your Sonos queue, guests vote songs up, and a TV party screen shows what's playing. Includes a party lock that stops guests taking over your speakers.&#xD;
+  <Overview>Turn your Sonos speakers into a party jukebox. Guests scan a QR code, pick songs on their phones and the music plays. They don't need an app or an account.&#xD;
 &#xD;
-Needs Spotify Premium and your own (free) Spotify developer app - the admin page walks you through it. Uses host networking so it can find your Sonos speakers.&#xD;
+- Guests search Spotify, add songs to the Sonos queue and vote their favourites up&#xD;
+- TV party screen with now playing, up next, a QR code, emoji reactions and dedications&#xD;
+- Party lock takes your speakers back if a guest hijacks them&#xD;
+- Seasonal looks, from Christmas to Halloween, that follow the UK calendar or your choice&#xD;
+- Party recap with the DJ of the night, and every party can be saved as a Spotify playlist&#xD;
+- Host controls: volume cap, guest PIN, family-friendly mode, song limits and votes to skip&#xD;
+- Optional: song ideas and an auto DJ from Claude, using your own API key&#xD;
 &#xD;
-After installing, open the WebUI and go to /admin to set a PIN and connect Spotify.</Overview>
+You need Spotify Premium and your own free Spotify developer app. The admin page walks you through making one. It uses host networking so it can find your speakers.&#xD;
+&#xD;
+After installing, open the WebUI to set a PIN and connect Spotify.</Overview>
+  <Screenshot>https://raw.githubusercontent.com/simono5/sonos-jukebox/main/docs/tv.jpg</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/simono5/sonos-jukebox/main/docs/phone.jpg</Screenshot>
+  <Screenshot>https://raw.githubusercontent.com/simono5/sonos-jukebox/main/docs/looks.jpg</Screenshot>
   <Category>MediaApp:Music MediaServer:Music</Category>
   <WebUI>http://[IP]:[PORT:8185]/admin</WebUI>
   <Icon>https://raw.githubusercontent.com/simono5/sonos-jukebox/main/static/icon-180.png</Icon>
