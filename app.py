@@ -9,6 +9,7 @@ Only the owner logs in to Spotify (once, from the admin page). Settings and
 the Spotify login are stored in /data/config.json.
 """
 import base64
+import datetime
 import hmac
 import io
 import json
@@ -76,7 +77,7 @@ import jukebox_log
 import sonos_ctl as sonos
 from jukebox_log import clean, log
 
-VERSION = "1.3.2"
+VERSION = "1.4"
 
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
 PORT = int(os.environ.get("PORT", 8185))
@@ -122,6 +123,9 @@ DEFAULTS = {
     "start_volume": 20,
     "claude_key": "",
     "claude_per_day": 200,
+    "theme": "auto",
+    "theme_motion": True,
+    "theme_message": "",
 }
 
 
@@ -722,6 +726,56 @@ def recent_alert():
     return e if e and time.time() - e["t"] < 20 else None
 
 
+# ---------- seasonal looks (the art is in static/themes.js) ----------
+THEMES = [("newyear", "New Year"), ("valentines", "Valentine's Day"), ("pancake", "Pancake Day"),
+          ("stpatricks", "St Patrick's Day"), ("easter", "Easter"), ("summer", "Bank holiday"),
+          ("halloween", "Halloween"), ("bonfire", "Bonfire Night"), ("christmas", "Christmas"),
+          ("birthday", "Birthday")]
+
+
+def easter(year):
+    """Easter Sunday (the anonymous Gregorian algorithm)."""
+    a, b, c = year % 19, year // 100, year % 100
+    h = (19 * a + b - b // 4 - (b - (b + 8) // 25 + 1) // 3 + 15) % 30
+    k = (32 + 2 * (b % 4) + 2 * (c // 4) - h - c % 4) % 7
+    m = (a + 11 * h + 22 * k) // 451
+    return datetime.date(year, (h + k - 7 * m + 114) // 31, (h + k - 7 * m + 114) % 31 + 1)
+
+
+def season(day):
+    """Which look suits a date in the UK, or "" for an ordinary day."""
+    md, sunday, days = (day.month, day.day), easter(day.year), datetime.timedelta
+    if md >= (12, 30) or md <= (1, 2):
+        return "newyear"
+    if day.month == 12:
+        return "christmas"
+    if (2, 10) <= md <= (2, 14):
+        return "valentines"
+    if 0 <= (sunday - days(47) - day).days <= 1:  # Shrove Tuesday and the day before
+        return "pancake"
+    if (3, 16) <= md <= (3, 17):
+        return "stpatricks"
+    if -9 <= (day - sunday).days <= 1:
+        return "easter"
+    # the weekends of the May and late August bank holidays (the Monday, and the two days before)
+    monday = day + days((7 - day.weekday()) % 7)
+    if day.weekday() in (5, 6, 0) and (
+            (monday.month == 5 and (monday.day <= 7 or monday.day >= 25)) or (monday.month == 8 and monday.day >= 25)):
+        return "summer"
+    if (10, 24) <= md <= (10, 31):
+        return "halloween"
+    if (11, 1) <= md <= (11, 7):
+        return "bonfire"
+    return ""
+
+
+def theme_now():
+    name = CFG["theme"]
+    if name == "auto":
+        name = season(datetime.date.today())
+    return {"name": name, "motion": bool(CFG["theme_motion"]), "message": CFG["theme_message"] if name else ""}
+
+
 # ---------- guest pages ----------
 def start_volume():
     """Volume to start the music at (0 = leave it as it is), never above the cap."""
@@ -744,7 +798,7 @@ def index():
                            playlist_name=CFG["playlist_name"], name=guest_name(),
                            ready=bool(CFG["refresh_token"] and CFG["playlist_id"]),
                            block_explicit=CFG["block_explicit"], block_duplicates=CFG["block_duplicates"],
-                           claude=bool(CFG["claude_key"]), is_admin=bool(session.get("admin")))
+                           claude=bool(CFG["claude_key"]), theme=theme_now(), is_admin=bool(session.get("admin")))
 
 
 @app.route("/tv")
@@ -752,7 +806,7 @@ def tv():  # admin only: open it on the TV once, log in, and it stays logged in
     if not session.get("admin"):
         session["after_login"] = "/tv"
         return redirect(url_for("admin_login"))
-    return render_template("tv.html", link=guest_link(), playlist_name=CFG["playlist_name"])
+    return render_template("tv.html", link=guest_link(), theme=theme_now(), playlist_name=CFG["playlist_name"])
 
 
 # ---------- album art ----------
@@ -851,7 +905,7 @@ def api_queue():  # read-only, so the TV screen works even with a guest PIN
     me = guest_id()
     if party_on():
         try:
-            return jsonify(party_state(me))
+            return jsonify(dict(party_state(me), theme=theme_now()))
         except Exception as e:  # speaker asleep / unreachable
             log.warning("sonos: %s", e)
     try:
@@ -860,7 +914,7 @@ def api_queue():  # read-only, so the TV screen works even with a guest PIN
         return jsonify(error=str(e)), 503
     except SpotifyBusy:
         return jsonify(error=busy_message("playlist")), 503
-    return jsonify(party=False, tracks=tracks, playlist_name=CFG["playlist_name"])
+    return jsonify(party=False, tracks=tracks, playlist_name=CFG["playlist_name"], theme=theme_now())
 
 
 @app.get("/api/search")
@@ -1244,7 +1298,8 @@ def admin():
     return render_template("admin.html", cfg=CFG, connected=connected, playlists=playlists,
                            tracks=tracks, error=error, setup_ok=bool(CFG["client_id"] and CFG["client_secret"]),
                            redirect_uri=REDIRECT_URI, msg=request.args.get("msg"),
-                           party=party_on(), link=guest_link(), lock=LOCK)
+                           party=party_on(), link=guest_link(), lock=LOCK, themes=THEMES,
+                           season=dict(THEMES).get(season(datetime.date.today()), "the normal look"))
 
 
 @app.post("/admin/keys")
@@ -1337,6 +1392,19 @@ def admin_playlist():
     CFG["playlist_id"], CFG["playlist_name"] = p["id"], p["name"]
     save_config()
     return redirect(url_for("admin", msg=f"Now using “{p['name']}”."))
+
+
+@app.post("/admin/theme")
+@admin_required
+def admin_theme():
+    name = request.form.get("theme") or ""
+    if name not in ("", "auto") and name not in dict(THEMES):
+        return oops("Pick one of the looks.")
+    CFG.update(theme=name, theme_motion=bool(request.form.get("theme_motion")),
+               theme_message=clean(request.form.get("theme_message"), 60))
+    save_config()
+    log.info("look set to %s by %s", name or "normal", who())
+    return redirect(url_for("admin", msg="New look saved. Phones and the TV change by themselves in a few seconds."))
 
 
 @app.post("/admin/settings")

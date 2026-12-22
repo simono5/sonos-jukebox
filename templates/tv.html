@@ -39,7 +39,7 @@ h2{font-size:1.8vh;letter-spacing:.3em;text-transform:uppercase;color:var(--mute
 .toast{position:fixed;top:4vh;left:50%;transform:translate(-50%,-3vh);opacity:0;background:rgba(20,22,30,.92);border:1px solid rgba(255,255,255,.15);padding:1.6vh 3vh;border-radius:2vh;font-size:2.4vh;transition:all .5s}
 .toast.show{opacity:1;transform:translate(-50%,0)}.toast b{color:var(--gold)}
 @media (orientation:portrait){.stage{grid-template-columns:1fr;align-content:center}.art,.bar,.times{width:min(70vw,40vh)}}
-</style></head><body>
+</style></head><body class=tv>
 <div id=bg></div><div id=bg2></div><div class=shade></div>
 <div class=stage>
   <div class=now id=now><div class=idle>🎵 Jukebox</div></div>
@@ -50,6 +50,8 @@ h2{font-size:1.8vh;letter-spacing:.3em;text-transform:uppercase;color:var(--mute
 </div>
 <div class=toast id=toast></div>
 <script src="/static/report.js"></script>
+<script src="/static/themes.js?v=1"></script>
+<script>Theme.apply({{ theme|tojson }})</script>
 <script>
 const $=s=>document.querySelector(s);
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
@@ -62,6 +64,7 @@ function tick(){if(!base||!base.dur)return;const p=Math.min(base.dur,base.pos+(b
   const b=$('#bar');if(b)b.style.width=(100*p/base.dur)+'%';const c=$('#cur');if(c)c.textContent=fmt(p)}
 setInterval(tick,1000);
 async function load(){let d;try{d=await (await fetch('/api/queue')).json()}catch(e){return}
+  if(d.theme)Theme.apply(d.theme);
   let ups=[];
   if(d.party&&d.now&&d.now.title){const n=d.now;
     base={pos:n.position,dur:n.duration,at:Date.now(),playing:n.playing};
@@ -81,7 +84,7 @@ async function load(){let d;try{d=await (await fetch('/api/queue')).json()}catch
   $('#up').innerHTML=top.map((t,i)=>`<div class=q style="${firstDraw||!before.has(t.uri)?'animation-delay:'+(i*60)+'ms':'animation:none'}"><div class=n>${i+1}</div><img src="${esc(t.image)}" alt=""><div class=m><div class=t>${esc(t.name)}</div><div class=a>${t.by?'<b>'+esc(t.by)+'</b> · ':''}${esc(t.artists)}</div></div>${t.votes?`<div class=v>👍 ${t.votes}</div>`:''}</div>`).join('')||'<div class=a style="font-size:2.4vh;color:var(--muted)">Nothing queued yet. Scan the code and add something!</div>';}
   if(d.alert&&d.alert.t!==window._alertT){if(window._alertT!==undefined||Date.now()/1000-d.alert.t<6)toast(esc(d.alert.msg));window._alertT=d.alert.t}
   // announce new songs as they arrive
-  for(const t of ups){if(!seen.has(t.uri)){seen.add(t.uri);if(!first&&t.by)toast(`<b>${esc(t.by)}</b> added ${esc(t.name)}`)}}
+  for(const t of ups){if(!seen.has(t.uri)){seen.add(t.uri);if(!first)Theme.passBy();if(!first&&t.by)toast(`<b>${esc(t.by)}</b> added ${esc(t.name)}`)}}
   first=false;tick()}
 load();setInterval(load,4000);
 // hide the mouse pointer after 3 seconds without movement; show it again when it moves

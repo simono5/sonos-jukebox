@@ -75,6 +75,10 @@ To use several speakers, group them in the Sonos app first, then choose any spea
 - **If you want to play something else yourself,** turn off the party lock in Settings, or press **Stop party mode**.
 - **Your data stays at home.** Everything is stored in the `/data` folder on your own server. Nothing is sent anywhere except Spotify, using your own developer app.
 
+## Seasonal looks
+
+The jukebox and the TV screen can dress up for New Year, Valentine's Day, Pancake Day, St Patrick's Day, Easter, bank holidays, Halloween, Bonfire Night, Christmas and birthdays, with their own colours, characters and decorations. **Automatic** follows the UK calendar, or pick one on the admin page. You can add your own greeting and switch the movement off.
+
 ## Claude song ideas (optional)
 
 Guests can describe what they fancy ("80s songs everyone can sing", "that one from the end of Dirty Dancing") and [Claude](https://claude.com) suggests songs, which the jukebox then finds on Spotify. To turn it on, make an API key at [platform.claude.com](https://platform.claude.com), add some credit, and paste the key into the admin page. API use is paid for separately from a Claude subscription. Only the words the guest types are sent to Claude, never your queue, playlist or anything else from Spotify. There's a daily limit on the admin page and a limit of 20 an hour for each phone.

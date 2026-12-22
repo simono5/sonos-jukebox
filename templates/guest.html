@@ -6,7 +6,7 @@
 <title>Jukebox</title><link rel=stylesheet href="/static/style.css?v=4"></head><body>
 <div class=wrap>
   <div class=top>
-    <div><h1>🎵 Jukebox</h1><p class=sub id=subtitle style="margin:0">{% if playlist_name %}Adding to <b>{{ playlist_name }}</b>{% endif %}</p></div>
+    <div><h1><span id=logo>🎵</span> Jukebox</h1><p class=sub id=subtitle style="margin:0">{% if playlist_name %}Adding to <b>{{ playlist_name }}</b>{% endif %}</p></div>
     {% if not needs_pin and ready %}<div class=hello id=hello></div>{% endif %}
   </div>
 
@@ -59,6 +59,8 @@
 <div id=toast class=toast></div>
 
 <script src="/static/report.js"></script>
+<script src="/static/themes.js?v=1"></script>
+<script>Theme.apply({{ theme|tojson }})</script>
 <script>
 const IS_ADMIN = {{ 'true' if is_admin else 'false' }};
 const BLOCK_EXPLICIT = {{ 'true' if block_explicit else 'false' }};
@@ -123,7 +125,8 @@ function renderSoon(){const el=$('#soon');if(!el||!Q||Q.error)return;
 const IDEAS=['80s songs everyone can sing','Christmas party classics','Fill the dance floor','90s guilty pleasures','Chilled songs for later on'];
 function renderAsk(q){const el=$('#ask');if(!el||!CLAUDE)return;
   el.innerHTML=q?`<button class="ghost askbtn" onclick="askClaude(this.dataset.q)" data-q="${esc(q)}">✨ Ask Claude for ideas: “${esc(q)}”</button>`
-   :`<div class=chips>${IDEAS.map(i=>`<button class="ghost small" onclick="askClaude(this.textContent.slice(2).trim())">✨ ${i}</button>`).join('')}</div>`}
+   :`<div class=chips>${(Theme.ideas()||IDEAS).map(i=>`<button class="ghost small" onclick="askClaude(this.textContent.slice(2).trim())">✨ ${i}</button>`).join('')}</div>`}
+window.addEventListener('themechange',()=>{const q=$('#q');if(q&&!q.value.trim())renderAsk('')});
 async function askClaude(q){clearTimeout(typing);const my=++searchSeq;$('#q').value=q;$('#q').blur();
   $('#ask').innerHTML='<p class=sub>✨ Claude is thinking of songs…</p>';$('#results').innerHTML=skeleton(6);
   const d=await api('/api/ask',{q});if(my!==searchSeq)return;
@@ -175,7 +178,7 @@ if(f){
 async function add(id,b){const t=T[id];
   b.disabled=true;b.textContent='…';
   const d=await api('/api/add',{uri:t.uri,name:t.name,artists:t.artists,image:t.image,explicit:t.explicit});
-  if(d.ok){added.add(t.uri);b.className='added small';b.textContent='Added ✓';toast(d.warning||('🎶 '+t.name+' is in the queue'));if(navigator.vibrate)navigator.vibrate(30);loadQueue()}
+  if(d.ok){Theme.burst(b);added.add(t.uri);b.className='added small';b.textContent='Added ✓';toast(d.warning||('🎶 '+t.name+' is in the queue'));if(navigator.vibrate)navigator.vibrate(30);loadQueue()}
   else{b.disabled=false;b.textContent='Add';toast(d.error||'Something went wrong');loadQueue()}}
 async function removeMine(id,b){const t=T[id];if(!confirm('Remove “'+t.name+'”?'))return;
   b.disabled=true;
@@ -231,7 +234,7 @@ function renderQueue(force){const el=$('#plist');if(!el||!Q)return;
     el.innerHTML=Q.tracks.length?Q.tracks.map((t,i)=>qRow(t,i,false)).join(''):'<div class=empty>Nothing yet. Be the first!</div>';
   }}
 let alertT;
-async function loadQueue(){if(!$('#plist'))return;Q=await api('/api/queue');renderNow();renderSoon();
+async function loadQueue(){if(!$('#plist'))return;Q=await api('/api/queue');if(Q.theme)Theme.apply(Q.theme);renderNow();renderSoon();
   if(Q.alert&&Q.alert.t!==alertT){if(alertT!==undefined)toast(Q.alert.msg);alertT=Q.alert.t}else if(!Q.alert&&alertT===undefined)alertT=null;
   if(view==='p'||!$('#pcount').textContent)renderQueue();else if(Q.party)$('#pcount').textContent=Q.upcoming_total?`(${Q.upcoming_total})`:'';else $('#pcount').textContent=Q.tracks&&Q.tracks.length?`(${Q.tracks.length})`:''}
 

@@ -84,7 +84,25 @@ input[type=range]{padding:0;accent-color:var(--accent)}.btns{display:flex;gap:10
   </div>
 </div>
 
-<h2 id=claude>5 · Claude song ideas</h2>
+<h2 id=look>5 · Seasonal look</h2>
+<style>.looks{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:10px;margin-top:4px}
+.looks label{margin:0;cursor:pointer;background:#12151c;border:2px solid var(--line);border-radius:14px;padding:10px 6px;text-align:center;color:var(--text);font-weight:650;font-size:.88rem;line-height:1.25}
+.looks input{position:absolute;opacity:0;width:1px;height:1px}.looks label:has(input:checked){border-color:var(--accent);background:#16301f}.looks label:has(input:focus-visible){outline:2px solid var(--accent)}
+.looks .p{height:52px;display:flex;justify-content:center;align-items:center;gap:2px;font-size:34px}.looks svg{width:46px;height:46px}.looks a{display:block;font-weight:400;font-size:.8rem;margin-top:4px}</style>
+<form method=post action="/admin/theme" class="card pad">
+  <p class=sub>Dresses up the jukebox and the TV screen. <b>Automatic</b> follows the UK calendar: today that's {{ season }}.</p>
+  <div class=looks>
+    <label><input type=radio name=theme value=auto {% if cfg.theme=='auto' %}checked{% endif %}><div class=p>📅</div>Automatic</label>
+    <label><input type=radio name=theme value="" {% if not cfg.theme %}checked{% endif %}><div class=p>🎵</div>Normal</label>
+    {% for id, name in themes %}<label><input type=radio name=theme value="{{ id }}" {% if cfg.theme==id %}checked{% endif %}><div class=p data-look="{{ id }}"></div>{{ name }}<a href="/tv?preview={{ id }}" target="_blank">Preview TV</a></label>
+    {% endfor %}
+  </div>
+  <label>Your own greeting (optional, replaces “Merry Christmas!” and so on)</label><input name=theme_message maxlength=60 value="{{ cfg.theme_message }}" placeholder="e.g. Merry Christmas from the Simpsons">
+  <label class=check><input type=checkbox name=theme_motion {% if cfg.theme_motion %}checked{% endif %}><span><b>Moving decorations</b><br><small>Falling snow, characters walking by and so on. Turn it off if the TV struggles.</small></span></label>
+  <div style="margin-top:14px"><button>Save look</button></div>
+</form>
+
+<h2 id=claude>6 · Claude song ideas</h2>
 <form method=post action="/admin/claude" class="card pad">
   <div class=status><span class="dot {{ 'on' if cfg.claude_key }}"></span>{{ 'Claude is on' if cfg.claude_key else 'Claude is off' }}</div>
   <p class=sub style="margin-top:6px">Guests can describe what they fancy (“80s songs everyone can sing”) and Claude suggests songs. Only the words they type are sent to Claude. It needs your own API key from <a href="https://platform.claude.com" target="_blank" rel=noopener>platform.claude.com</a>, which is paid for separately from a Claude subscription.</p>
@@ -93,7 +111,7 @@ input[type=range]{padding:0;accent-color:var(--accent)}.btns{display:flex;gap:10
   <div class=btns><button>{{ 'Save' if cfg.claude_key else 'Turn on Claude' }}</button>{% if cfg.claude_key %}<button class=danger name=remove value=1>Turn off and delete the key</button>{% endif %}</div>
 </form>
 
-<h2>6 · Settings</h2>
+<h2>7 · Settings</h2>
 <form method=post action="/admin/settings" class="card pad">
   <label>Guest PIN (blank = anyone on your Wi-Fi can add)</label><input name=guest_pin value="{{ cfg.guest_pin }}" inputmode=numeric>
   <label>Max songs per person per hour (0 = no limit)</label><input name=max_per_hour type=number min=0 value="{{ cfg.max_per_hour }}">
@@ -107,7 +125,7 @@ input[type=range]{padding:0;accent-color:var(--accent)}.btns{display:flex;gap:10
 </form>
 
 {% if cfg.playlist_id %}
-<h2>7 · Songs on the playlist ({{ tracks|length }})</h2>
+<h2>8 · Songs on the playlist ({{ tracks|length }})</h2>
 <div class=card>
   {% for t in tracks %}
   <div class=track><img src="{{ t.image }}" alt="" loading=lazy><div class=meta><div class=t>{{ t.name }}</div><div class=a>{% if t.by %}<span class=by>{{ t.by }}</span> · {% endif %}{{ t.artists }}</div></div>
@@ -120,6 +138,8 @@ input[type=range]{padding:0;accent-color:var(--accent)}.btns{display:flex;gap:10
 </div>
 <div id=toast class=toast></div>
 <script src="/static/report.js"></script>
+<script src="/static/themes.js?v=1"></script>
+<script>document.querySelectorAll('[data-look]').forEach(e=>{e.innerHTML=Theme.all[e.dataset.look].chars.slice(0,2).map(c=>Theme.pic(c)).join('')})</script>
 <script>
 const $=s=>document.querySelector(s);
 function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('show');clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove('show'),2600)}
