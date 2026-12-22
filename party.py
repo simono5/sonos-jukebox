@@ -53,6 +53,20 @@ class History:
                 return list(self.parties[-1]["songs"])
             return []
 
+    def loved(self, most=12):
+        """The favourites from every party there's been, topped up with the latest songs played."""
+        with self.lock:
+            songs = [dict(s) for p in self.parties for s in p["songs"]]
+        best = favourites(songs, most)
+        have = {s["uri"] for s in best}
+        for s in reversed(songs):
+            if len(best) >= most:
+                break
+            if s["uri"] not in have:
+                have.add(s["uri"])
+                best.append(dict(s, reactions=s.get("reactions", 0), votes=s.get("votes", 0)))
+        return best
+
     def recap(self, back=0):
         """Songs and highlights of a party. back=0 is the latest, 1 the one before..."""
         with self.lock:

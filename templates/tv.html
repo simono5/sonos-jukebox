@@ -2,43 +2,47 @@
 <meta name=viewport content="width=device-width,initial-scale=1">
 <link rel=icon href="/static/icon.svg"><title>Jukebox · Party screen</title>
 <style>
-:root{--accent:#1ed760;--gold:#f5c451;--muted:rgba(255,255,255,.62)}
+:root{--accent:#1ed760;--gold:#f5c451;--muted:rgba(255,255,255,.66)}
 *{box-sizing:border-box}
-html,body{margin:0;height:100%;background:#07080b;color:#fff;font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
+html,body{margin:0;height:100%;background:#07080b;color:#fff;font-family:ui-sans-serif,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden;-webkit-font-smoothing:antialiased}
 body.idle-mouse,body.idle-mouse *{cursor:none}
-#bg,#bg2{position:fixed;inset:-8%;background-size:cover;background-position:center;filter:blur(60px) saturate(1.5) brightness(.55);transition:opacity 1.5s;transform:scale(1.1)}
-#bg2{opacity:0}
-.shade{position:fixed;inset:0;background:radial-gradient(ellipse at 30% 40%,transparent,rgba(0,0,0,.55))}
-.stage{position:relative;height:100%;display:grid;grid-template-columns:1.25fr 1fr;gap:4vw;padding:5vh 4.5vw;align-items:center}
+/* the backdrop is a tiny blurred picture stretched to fill the screen. It looks like a full-size blur and costs a TV almost nothing */
+.back{position:fixed;left:0;top:0;width:100%;height:100%;opacity:0;transition:opacity 1.6s;will-change:opacity}
+.shade{position:fixed;inset:0;background:radial-gradient(ellipse at 30% 40%,transparent,rgba(0,0,0,.5))}
+.stage{position:relative;height:100%;display:grid;grid-template-columns:1.25fr 1fr;gap:4vw;padding:6.5vh 4.5vw 5vh;align-items:center;transition:transform 4s ease-in-out}
 .now{display:flex;flex-direction:column;justify-content:center;min-width:0}
-.art{width:min(38vw,56vh);aspect-ratio:1;border-radius:2.2vh;object-fit:cover;box-shadow:0 3vh 8vh rgba(0,0,0,.6);background:#222}
-.lbl{margin-top:4vh;font-size:1.7vh;letter-spacing:.3em;text-transform:uppercase;color:var(--accent);font-weight:800;display:flex;align-items:center;gap:1vh}
-.title{font-size:6vh;font-weight:900;line-height:1.18;padding-bottom:.4vh;margin-top:.8vh;letter-spacing:-.02em;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.artist{font-size:3.2vh;color:#e6e9f0;margin-top:1vh;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.by{font-size:2.3vh;color:var(--gold);margin-top:1.4vh;min-height:3vh}
-.bar{height:.7vh;background:rgba(255,255,255,.18);border-radius:1vh;margin-top:3vh;overflow:hidden;width:min(38vw,56vh)}
-.bar i{display:block;height:100%;width:0;background:var(--accent);transition:width 1s linear}
-.times{display:flex;justify-content:space-between;width:min(38vw,56vh);font-size:1.7vh;color:var(--muted);margin-top:.8vh;font-variant-numeric:tabular-nums}
-.side{display:flex;flex-direction:column;height:100%;justify-content:center;gap:3vh;min-width:0}
-h2{font-size:1.8vh;letter-spacing:.3em;text-transform:uppercase;color:var(--muted);margin:0 0 1.2vh;font-weight:800}
-.q{display:flex;align-items:center;gap:1.6vh;padding:1.15vh 0;border-bottom:1px solid rgba(255,255,255,.08);animation:in .5s both}
-.q img{width:6.2vh;height:6.2vh;border-radius:.9vh;object-fit:cover;background:#222;flex:none}
-.q .n{font-size:2.1vh;color:var(--muted);width:3vh;text-align:right;flex:none;font-variant-numeric:tabular-nums}
-.q .m{min-width:0;flex:1}.q .t{font-size:2.35vh;font-weight:750;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.q .a{font-size:1.85vh;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.q .a b{color:var(--gold);font-weight:600}
+.art{width:min(38vw,55vh);aspect-ratio:1;border-radius:2.6vh;object-fit:cover;box-shadow:0 3vh 8vh rgba(0,0,0,.55),0 0 0 1px rgba(255,255,255,.08);background:#222}
+.lbl{margin-top:3.4vh;font-size:1.75vh;letter-spacing:.24em;text-transform:uppercase;color:var(--accent);font-weight:800;display:flex;align-items:center;gap:1.1vh}
+.title{font-size:6.2vh;font-weight:900;line-height:1.14;padding-bottom:.4vh;margin-top:.7vh;letter-spacing:-.03em;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;text-wrap:balance}
+.artist{font-size:3.2vh;color:#eceef4;margin-top:.6vh;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.who{display:flex;align-items:center;flex-wrap:wrap;gap:1vh 1.6vh;font-size:2.3vh;color:var(--gold);font-weight:650;margin-top:1.4vh;min-height:4.4vh}
+.tally{display:flex;gap:.9vh}.tally span{background:rgba(0,0,0,.3);color:#fff;border-radius:3vh;padding:.5vh 1.4vh;font-weight:800;font-size:2.1vh;font-variant-numeric:tabular-nums;white-space:nowrap}.tally .pop{animation:pop .5s cubic-bezier(.3,1.6,.5,1)}@keyframes pop{40%{transform:scale(1.25)}}
+.bar{height:.75vh;background:rgba(255,255,255,.2);border-radius:1vh;margin-top:2vh;overflow:hidden;width:min(38vw,55vh)}
+.bar i{display:block;height:100%;background:var(--accent);transform:scaleX(0);transform-origin:0 50%;transition:transform 1s linear}
+.times{display:flex;justify-content:space-between;width:min(38vw,55vh);font-size:1.8vh;color:var(--muted);margin-top:.9vh;font-variant-numeric:tabular-nums}
+/* a new song makes an entrance */
+.enter .art{animation:art .9s cubic-bezier(.2,1,.3,1) both}.enter .lbl,.enter .title,.enter .artist,.enter .who,.enter .bar,.enter .times{animation:line .7s cubic-bezier(.2,1,.3,1) both}.enter .lbl{animation-delay:.18s}.enter .title{animation-delay:.25s}.enter .artist{animation-delay:.33s}.enter .who{animation-delay:.41s}.enter .bar,.enter .times{animation-delay:.48s}
+@keyframes art{from{opacity:0;transform:scale(.86) translateY(3vh)}}@keyframes line{from{opacity:0;transform:translateX(-3vh)}}
+.side{display:flex;flex-direction:column;height:100%;justify-content:center;gap:2.8vh;min-width:0}
+h2{font-size:3vh;letter-spacing:-.02em;margin:0;font-weight:850}
+.uph{display:flex;justify-content:space-between;align-items:baseline;gap:2vh;margin-bottom:.8vh}.uph span{font-size:2vh;font-weight:750;color:var(--gold);white-space:nowrap}
+.q{display:flex;align-items:center;gap:1.8vh;padding:1.05vh 0;border-bottom:1px solid rgba(255,255,255,.1)}.q:last-child{border:0}
+.q img{width:6.4vh;height:6.4vh;border-radius:1.1vh;object-fit:cover;background:#222;flex:none}
+.q .n{font-size:2.2vh;font-weight:750;color:var(--muted);width:3vh;text-align:center;flex:none;font-variant-numeric:tabular-nums}
+.q .m{min-width:0;flex:1}.q .t{font-size:2.5vh;font-weight:750;letter-spacing:-.01em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.q .t small,.title small{font-weight:600;opacity:.75;font-size:.76em;letter-spacing:0}.title small{font-size:.55em}
+.q .a{font-size:1.95vh;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.q .a b{color:var(--gold);font-weight:650}
 .q .v{font-size:2.3vh;background:var(--gold);color:#17131f;font-weight:900;flex:none;padding:.55vh 1.3vh;border-radius:3vh}
-.q.up{animation:up 1.6s ease-out!important}@keyframes up{0%{transform:translateY(5vh);background:rgba(245,196,81,.55)}30%{transform:none}100%{background:rgba(245,196,81,0)}}
-.uph{display:flex;justify-content:space-between;align-items:center;gap:2vh;margin-bottom:1.2vh}.uph h2{margin:0}.uph span{font-size:1.9vh;font-weight:800;color:var(--gold);white-space:nowrap}
-@keyframes in{from{opacity:0;transform:translateX(2vh)}to{opacity:1;transform:none}}
-.join{display:flex;gap:2.4vh;align-items:center;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.12);border-radius:2.4vh;padding:2vh;backdrop-filter:blur(10px)}
-.join img{width:17vh;height:17vh;background:#fff;border-radius:1.4vh;padding:1vh;flex:none}
-.join .big{font-size:3.2vh;font-weight:900;line-height:1.1}.join .url{font-size:2vh;color:var(--accent);margin-top:1vh;word-break:break-all}
-.join .hint{font-size:1.7vh;color:var(--muted);margin-top:.8vh}
-.eq{display:inline-flex;gap:.35vh;align-items:flex-end;height:1.8vh}.eq b{width:.5vh;background:var(--accent);animation:eq .9s ease-in-out infinite}
-.eq b:nth-child(2){animation-delay:.2s}.eq b:nth-child(3){animation-delay:.4s}.paused .eq b{animation:none;height:.5vh}
-@keyframes eq{0%,100%{height:.5vh}50%{height:1.8vh}}
-.idle{font-size:5vh;font-weight:900}
-.toast{position:fixed;top:4vh;left:50%;transform:translate(-50%,-3vh);opacity:0;background:rgba(20,22,30,.92);border:1px solid rgba(255,255,255,.15);padding:1.6vh 3vh;border-radius:2vh;font-size:2.4vh;transition:all .5s}
+.q.up{animation:up 2s ease-out}@keyframes up{0%,30%{background:rgba(245,196,81,.4);box-shadow:0 0 0 1vh rgba(245,196,81,.4)}100%{background:rgba(245,196,81,0);box-shadow:0 0 0 1vh rgba(245,196,81,0)}}
+.join{display:flex;gap:2.6vh;align-items:center;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.15);border-radius:2.8vh;padding:2vh}
+.join img{width:17vh;height:17vh;background:#fff;border-radius:1.6vh;padding:.6vh;flex:none}
+.join .big{text-wrap:balance;font-size:3.3vh;font-weight:900;line-height:1.12;letter-spacing:-.02em}.join .url{font-size:2.05vh;color:var(--accent);font-weight:650;margin-top:1vh;overflow-wrap:anywhere}
+/* hardly anything queued: the code takes the space, so it can be scanned from the sofa */
+.quiet .join img{width:27vh;height:27vh}.quiet .join .big{font-size:4vh}
+.nobody .join{flex-direction:column;text-align:center;padding:3.4vh}.nobody .join img{width:36vh;height:36vh}.nobody .join .big{font-size:4.8vh}.nobody #upbox{display:none}
+.eq{display:inline-flex;gap:.35vh;align-items:flex-end;height:1.8vh}.eq b{width:.5vh;height:100%;background:var(--accent);transform-origin:50% 100%;animation:eq .9s ease-in-out infinite alternate}
+.eq b:nth-child(2){animation-delay:-.35s;animation-duration:.7s}.eq b:nth-child(3){animation-delay:-.6s;animation-duration:1.1s}.paused .eq b{animation:none;transform:scaleY(.25)}@keyframes eq{from{transform:scaleY(.25)}to{transform:none}}
+.idle{font-size:7vh;font-weight:900;letter-spacing:-.03em;line-height:1.1}
+.toast{position:fixed;top:5.5vh;left:50%;transform:translate(-50%,-4vh) scale(.96);opacity:0;background:rgba(20,22,30,.95);border:1px solid rgba(255,255,255,.18);padding:1.7vh 3.4vh;border-radius:5vh;font-size:2.6vh;font-weight:650;transition:transform .6s cubic-bezier(.2,1.3,.4,1),opacity .4s;z-index:5;max-width:80vw;box-shadow:0 2vh 6vh rgba(0,0,0,.5)}
 .toast.show{opacity:1;transform:translate(-50%,0)}.toast b{color:var(--gold)}
 @media (orientation:portrait){.stage{grid-template-columns:1fr;align-content:center}.art,.bar,.times{width:min(70vw,40vh)}}
 #bubbles{position:fixed;top:0;left:0;right:0;bottom:0;z-index:4;pointer-events:none;overflow:hidden}
@@ -47,87 +51,21 @@ h2{font-size:1.8vh;letter-spacing:.3em;text-transform:uppercase;color:var(--mute
 #count{position:fixed;top:0;left:0;right:0;bottom:0;z-index:6;display:none;align-items:center;justify-content:center;flex-direction:column;text-align:center;font-weight:900;color:#fff;pointer-events:none}
 #count.small{bottom:auto;top:5.5vh;left:auto;right:4.5vw;font-size:4.4vh;color:var(--gold)}body.counting .tgreet span{visibility:hidden}#count.big{background:rgba(5,6,16,.82);font-size:44vh;line-height:1;font-variant-numeric:tabular-nums}#count.done{background:rgba(5,6,16,.6);font-size:13vh;color:var(--gold)}
 </style></head><body class=tv>
-<div id=bg></div><div id=bg2></div><div class=shade></div>
-<div class=stage>
+<canvas class=back id=bg width=96 height=54></canvas><canvas class=back id=bg2 width=96 height=54></canvas><div class=shade></div>
+<div class=stage id=stage>
   <div class=now id=now><div class=idle>🎵 Jukebox</div></div>
-  <div class=side>
-    <div><div class=uph><h2>Up next</h2><span>👍 Most votes plays first</span></div><div id=up></div></div>
-    <div class=join><img src="/qr.svg" alt="QR code"><div><div class=big>Scan to add songs<br>and 👍 bump them up</div><div class=url>{{ link }}</div></div></div>
+  <div class=side id=side>
+    <div id=upbox><div class=uph><h2>Up next</h2><span>👍 Most votes plays first</span></div><div id=up></div></div>
+    <div class=join><img src="/qr.svg" alt="QR code"><div><div class=big id=ask>Scan to add songs and 👍 bump them up</div><div class=url>{{ link }}</div></div></div>
   </div>
 </div>
 <div id=bubbles></div>
 <div id=count></div>
 <div class=toast id=toast></div>
-<script src="/static/report.js"></script>
-<script src="/static/themes.js?v=4"></script>
-<script src="/static/bubble.js?v=3"></script>
+<script src="{{ asset('report.js') }}"></script>
+<script src="{{ asset('ui.js') }}"></script>
+<script src="{{ asset('themes.js') }}"></script>
+<script src="{{ asset('bubble.js') }}"></script>
 <script>Theme.apply({{ theme|tojson }})</script>
-<script>
-const $=s=>document.querySelector(s);
-function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-function fmt(s){s=Math.max(0,Math.floor(s||0));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')}
-let base=null,lastTrack=null,lastArt=null,flip=false,seen=new Set(),first=true;
-function setBg(url){if(!url||url===lastArt)return;lastArt=url;if(bub)bub.tint(url);const a=flip?$('#bg'):$('#bg2'),b=flip?$('#bg2'):$('#bg');
-  a.style.backgroundImage=`url('${url}')`;a.style.opacity=1;b.style.opacity=0;flip=!flip}
-function toast(h){const t=$('#toast');t.innerHTML=h;t.classList.add('show');clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove('show'),5000)}
-function tick(){if(!base||!base.dur)return;const p=Math.min(base.dur,base.pos+(base.playing?(Date.now()-base.at)/1000:0));
-  const b=$('#bar');if(b)b.style.width=(100*p/base.dur)+'%';const c=$('#cur');if(c)c.textContent=fmt(p)}
-setInterval(tick,1000);
-/* a guest's message: centre stage, then bouncing round the screen until the song ends */
-let bub=null,bubKey='',trialT=0;
-function message(key,text,by,playing=true){if(trialT)return;if(key===bubKey){if(bub)bub.speed=playing?1:.12;return}
-  bubKey=key;if(bub){bub.stop();bub=null}if(!key)return;show(text,by)}
-function show(text,by){bub=new Bubble($('#bubbles'),{still:!Theme.moving(),art:lastArt,corner:()=>Theme.celebrate(5)});bub.set(text,by);bub.reveal()}
-function trial(t){if(!t||t.t===trialT)return;clearTimeout(window._tt);trialT=t.t;if(bub)bub.stop();show(t.msg,t.by);
-  window._tt=setTimeout(()=>{trialT=0;if(bub)bub.stop();bub=null;bubKey='';load()},30000)}
-let lastTrial=null;
-async function load(){let d;try{d=await (await fetch('/api/queue')).json()}catch(e){return}
-  if(d.error&&lastTrack)return;  // a blip: leave the screen as it is
-  if(d.theme)Theme.apply(d.theme);
-  let ups=[];
-  if(d.party&&d.now&&d.now.title){const n=d.now;
-    base={pos:n.position,dur:n.duration,at:Date.now(),playing:n.playing};
-    const key=n.title+'|'+n.artist;
-    if(key!==lastTrack){lastTrack=key;
-      $('#now').innerHTML=`<img class=art src="${esc(n.image)}" alt=""><div class="lbl${n.playing?'':' paused'}" id=lbl><span class=eq><b></b><b></b><b></b></span><span id=state></span></div>
-        <div class=title>${esc(n.title)}</div><div class=artist>${esc(n.artist)}</div><div class=by>${n.by?(n.by==='Auto DJ'?'🤖 picked by the auto DJ':'🎧 added by '+esc(n.by)):''}</div>
-        <div class=bar><i id=bar></i></div><div class=times><span id=cur>0:00</span><span>${fmt(n.duration)}</span></div>`;
-      setBg(n.image)}
-    $('#lbl').className='lbl'+(n.playing?'':' paused');$('#state').textContent=n.playing?'Now playing':'Paused';message(n.msg?n.uri+n.msg+n.msg_by:'',n.msg,n.msg_by,n.playing);
-    ups=d.upcoming;
-  }else if(!d.party&&d.tracks){lastTrack=null;message('');$('#now').innerHTML=`<div class=idle>🎵 ${esc(d.playlist_name||'Jukebox')}</div><div class=artist style="margin-top:2vh">The party starts soon. Scan the code to add your songs!</div>`;ups=d.tracks}
-  // only redraw "Up next" when it actually changes, and only animate the new songs
-  const top=ups.slice(0,6),sig=JSON.stringify([top.map(t=>[t.uri,t.by]),ups.map(t=>t.votes)]);
-  if(sig!==window._upSig){const before=window._upUris||new Set(),firstDraw=window._upSig===undefined;
-  const was=window._votes||{},bumped=firstDraw?null:ups.find(t=>t.votes>(was[t.uri]??1e9));window._votes=Object.fromEntries(ups.map(t=>[t.uri,t.votes||0]));
-  if(bumped)toast(`👍 <b>${esc(bumped.name)}</b> just got bumped!`);
-  window._upSig=sig;window._upUris=new Set(top.map(t=>t.uri));
-  $('#up').innerHTML=top.map((t,i)=>`<div class="q${bumped&&bumped.uri===t.uri?' up':''}" style="${firstDraw||!before.has(t.uri)?'animation-delay:'+(i*60)+'ms':'animation:none'}"><div class=n>${i+1}</div><img src="${esc(t.image)}" alt=""><div class=m><div class=t>${esc(t.name)}</div><div class=a>${t.by?'<b>'+esc(t.by)+'</b> · ':''}${esc(t.artists)}</div></div>${t.votes?`<div class=v>👍 ${t.votes}</div>`:''}</div>`).join('')||'<div class=a style="font-size:2.4vh;color:var(--muted)">Nothing queued yet. Scan the code and add something!</div>';}
-  if(d.alert&&d.alert.t!==window._alertT){if(window._alertT!==undefined||Date.now()/1000-d.alert.t<6)toast(esc(d.alert.msg));window._alertT=d.alert.t}
-  // announce new songs as they arrive
-  for(const t of ups){if(!seen.has(t.uri)){seen.add(t.uri);if(!first)Theme.passBy();if(!first&&t.by)toast(`<b>${esc(t.by)}</b> added ${esc(t.name)}`)}}
-  first=false;tick()}
-load();setInterval(load,4000);
-// emoji sent from phones float up the screen
-let pulse=-1;
-async function beat(){if(document.hidden)return;let d;try{d=await (await fetch('/api/pulse?after='+pulse)).json()}catch(e){return}
-  if(d.id==null)return;pulse=d.id;if(d.trial&&d.trial.t!==lastTrial){lastTrial=d.trial.t;trial(d.trial)}
-  d.items.slice(0,25).forEach((e,i)=>setTimeout(()=>{const f=document.createElement('div');f.className='float';f.textContent=e;
-    f.style.left=4+Math.random()*88+'vw';f.style.setProperty('--dx',(Math.random()*16-8)+'vw');f.style.setProperty('--r',(Math.random()*50-25)+'deg');
-    document.body.appendChild(f);setTimeout(()=>f.remove(),5100)},i*110))}
-setInterval(beat,1500);
-// New Year's Eve: a countdown from ten to midnight. /tv?countdown=20 rehearses the last 20 seconds
-const rehearse=+new URLSearchParams(location.search).get('countdown')||0,rehearseAt=Date.now()+rehearse*1000;
-let partied=false;
-function newYear(){const c=$('#count'),now=new Date();let left;
-  if(rehearse)left=(rehearseAt-Date.now())/1000;
-  else{const y=now.getMonth()===11?now.getFullYear()+1:now.getFullYear();left=(new Date(y,0,1)-now)/1000}
-  if(left>600||left<-90){if(c.style.display!=='none'&&c.style.display)c.style.display='none';return}
-  c.style.display='flex';
-  if(left<=0){if(!partied){partied=true;c.className='done';c.textContent='Happy New Year!';Theme.celebrate(60)}}
-  else{const s=Math.ceil(left);c.className=s<=10?'big':'small';document.body.classList.toggle('counting',s>10);c.textContent=s<=10?s:'🎆 '+Math.floor(s/60)+':'+String(s%60).padStart(2,'0')+' to midnight'}}
-setInterval(newYear,200);
-// hide the mouse pointer after 3 seconds without movement; show it again when it moves
-let mouseT;function wake(){document.body.classList.remove('idle-mouse');clearTimeout(mouseT);mouseT=setTimeout(()=>document.body.classList.add('idle-mouse'),3000)}
-['mousemove','mousedown','wheel','touchstart'].forEach(e=>document.addEventListener(e,wake,{passive:true}));wake();
-</script></body></html>
+<script src="{{ asset('tv.js') }}"></script>
+</body></html>

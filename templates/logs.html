@@ -1,10 +1,10 @@
 <!doctype html><html lang=en><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1"><link rel=icon href="/static/icon.svg">
-<title>Jukebox log</title><link rel=stylesheet href="/static/style.css?v=7">
+<title>Jukebox log</title><link rel=stylesheet href="{{ asset('style.css') }}">
 <style>.e{padding:10px 14px;border-top:1px solid var(--line);font:13px/1.5 ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
-.e:first-child{border-top:none}.WARNING{color:#f5c451}.ERROR,.CRITICAL{color:#ff8080}</style></head><body><div class=wrap>
-<div class=top><h1>Jukebox log</h1><small><a href="/admin">Admin</a></small></div>
+.e:first-child{border-top:none}.WARNING{color:#f5c451}.ERROR,.CRITICAL{color:#ff8080}</style></head><body><main class=wrap>
+<div class=top><h1>Jukebox log</h1><a class="btn ghost small" href="/admin">Admin</a></div>
 <p>{% if show_all %}<a href="/admin/logs">Problems only</a> · <b>Everything</b>{% else %}<b>Problems only</b> · <a href="/admin/logs?all=1">Everything</a>{% endif %} · <a href="/admin/logs/download">Download</a></p>
 <p class=sub>Newest first. Version {{ version }}. PINs, keys and Spotify logins are never written here.</p>
 <div class=card>{% for e in entries %}<div class="e {{ e.level }}">{{ e.text }}</div>{% else %}<div class=empty>{{ 'Nothing logged yet.' if show_all else 'No problems logged. 🎉' }}</div>{% endfor %}</div>
-</div></body></html>
+</main></body></html>

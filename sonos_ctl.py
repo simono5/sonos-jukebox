@@ -122,13 +122,14 @@ def queue(ip, around=None, ahead=150):
         items = c.get_queue(start=start, max_items=min(ahead + 5, max(0, size - start))) if size else []
         out = []
         for i, it in enumerate(items):
-            res = it.resources[0].uri if getattr(it, "resources", None) else ""
+            res = it.resources[0] if getattr(it, "resources", None) else None
             out.append({
                 "index": start + i,  # 0-based
                 "title": it.title,
                 "artist": getattr(it, "creator", "") or "",
                 "art": _art(c, getattr(it, "album_art_uri", "")),
-                "track_id": track_id_from_uri(res),
+                "track_id": track_id_from_uri(res.uri if res else ""),
+                "duration": _secs(getattr(res, "duration", None)),
             })
         return {"size": size, "items": out}
     with _lock:

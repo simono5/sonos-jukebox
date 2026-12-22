@@ -1,173 +1,195 @@
 <!doctype html><html lang=en><head><meta charset=utf-8>
-<meta name=viewport content="width=device-width,initial-scale=1"><link rel=icon href="/static/icon.svg">
-<title>Jukebox admin</title><link rel=stylesheet href="/static/style.css?v=7">
-<style>.ctl{display:flex;gap:10px;justify-content:center;margin:12px 0}.ctl button{font-size:1.3rem;width:64px;height:52px;padding:0}
-input[type=range]{padding:0;accent-color:var(--accent)}.btns{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}.qr{width:150px;height:150px;background:#fff;border-radius:12px;padding:8px}
-.status{display:flex;align-items:center;gap:8px;font-weight:700}.dot{width:10px;height:10px;border-radius:50%;background:var(--muted)}.dot.on{background:var(--accent);box-shadow:0 0 10px var(--accent)}</style></head><body><div class=wrap>
-<div class=top><h1>Jukebox admin</h1><small><a href="/">Jukebox</a> · <a href="/tv">TV</a> · <a href="/recap">Recap</a> · <a href="/admin/logs">Log</a> · <a href="/admin/logout">Log out</a></small></div>
-{% if msg %}<div class=msg>{{ msg }}</div>{% endif %}
-{% if error %}<div class="msg err">{{ error }}</div>{% endif %}
-
-<h2>1 · Spotify</h2>
-<div class="card pad">
+<meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name=theme-color content="#0b0d12"><link rel=icon href="/static/icon.svg">
+<title>Jukebox admin</title><link rel=stylesheet href="{{ asset('style.css') }}">
+<style>
+.admin .wrap{max-width:1120px}.admin .top{margin-bottom:18px;flex-wrap:wrap}.admin .links{display:flex;flex-wrap:wrap;gap:8px}
+.cols{display:grid;gap:0 22px;align-items:start}@media (min-width:920px){.cols{grid-template-columns:1fr 1fr}}.cols>div{min-width:0}
+.admin h2{margin:22px 0 10px}.cols>div>h2:first-child{margin-top:6px}.card.pad>:first-child{margin-top:0}.card.pad>:last-child{margin-bottom:0}
+.status{display:flex;align-items:center;gap:10px;font-weight:750;font-size:1.05rem}.dot{width:11px;height:11px;border-radius:50%;background:#5b6377;flex:none}.dot.on{background:var(--accent);box-shadow:0 0 12px var(--accent)}
+.live{position:relative;isolation:isolate;overflow:hidden}.live .bg{position:absolute;inset:-40px;z-index:-1;background-size:cover;background-position:center;filter:blur(40px) saturate(1.4) brightness(.42);opacity:0;transition:opacity .8s}
+#npbox .nprow{margin:16px 0 14px}#npbox .nprow>img{width:76px;height:76px}#npbox .t{font-size:1.15rem;font-weight:850}#npbox .a{color:rgba(255,255,255,.8)}
+.qr{width:148px;height:148px;background:#fff;border-radius:16px;padding:6px;flex:none}.screen{display:flex;gap:18px;align-items:center}.screen p{margin:0 0 10px}@media (max-width:420px){.qr{width:116px;height:116px}}
+.looks{display:grid;grid-template-columns:repeat(auto-fill,minmax(98px,1fr));gap:9px;margin-top:4px}
+.looks label{position:relative;margin:0;cursor:pointer;background:var(--field);border:2px solid var(--line);border-radius:16px;padding:12px 6px;text-align:center;color:var(--text);font-weight:700;font-size:.88rem;line-height:1.25;transition:border-color .2s,background .2s}@media (hover:hover){.looks label:hover{border-color:var(--line2)}}
+.looks input{position:absolute;opacity:0;width:1px;height:1px;min-height:0}.looks label:has(input:checked){border-color:var(--accent);background:rgba(30,215,96,.13)}.looks label:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
+.looks .p{height:52px;display:flex;justify-content:center;align-items:center;gap:2px;font-size:34px}.looks svg{width:46px;height:46px}.looks a{display:block;font-weight:500;font-size:.8rem;margin-top:4px}
+.fold{background:var(--card);border:1px solid var(--line);border-radius:var(--r);margin-bottom:12px}.fold>summary{display:flex;align-items:center;gap:12px;cursor:pointer;padding:16px 18px;font-weight:750;list-style:none}.fold>summary::-webkit-details-marker{display:none}.fold>summary::after{content:"";width:9px;height:9px;border:solid var(--muted);border-width:0 2px 2px 0;transform:rotate(45deg) translateY(-3px);margin-left:auto;flex:none;transition:transform .2s}.fold[open]>summary::after{transform:rotate(-135deg)}.fold>summary{white-space:nowrap}.fold>summary small{font-weight:550;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fold>div{padding:0 18px 18px}.fold>div>:first-child{margin-top:0}
+.two{display:grid;gap:0 14px}@media (min-width:480px){.two{grid-template-columns:1fr 1fr;align-items:end}}
+ol{padding-left:20px;margin:0 0 6px}ol li{margin-bottom:8px}.save{margin-top:16px}
+</style></head><body class=admin>
+{% macro spotify() %}
 {% if not setup_ok %}
-  <ol style="padding-left:20px;margin-top:0">
-    <li>Go to <a href="https://developer.spotify.com/dashboard" target="_blank">developer.spotify.com/dashboard</a> and click <b>Create app</b>.</li>
+  <ol>
+    <li>Go to <a href="https://developer.spotify.com/dashboard" target="_blank" rel=noopener>developer.spotify.com/dashboard</a> and click <b>Create app</b>.</li>
     <li>Any name and description. Redirect URI: <code>{{ redirect_uri }}</code>. Tick <b>Web API</b>. Save.</li>
     <li>Open the app's <b>Settings</b>, copy the Client ID and Client secret, and paste them here.</li>
   </ol>
   <form method=post action="/admin/keys">
-    <label>Client ID</label><input name=client_id autocomplete=off>
-    <label>Client secret</label><input name=client_secret type=password autocomplete=off>
-    <div style="margin-top:14px"><button>Save keys</button></div>
+    <label for=cid>Client ID</label><input id=cid name=client_id autocomplete=off>
+    <label for=cs>Client secret</label><input id=cs name=client_secret type=password autocomplete=off>
+    <div class=save><button>Save keys</button></div>
   </form>
 {% elif connected %}
   <div class=status><span class="dot on"></span>Connected as {{ cfg.spotify_user }}</div>
-  <form method=post action="/admin/disconnect" style="margin-top:12px"><button class="ghost small">Disconnect</button></form>
+  <form method=post action="/admin/disconnect" class=save onsubmit="return confirm('Disconnect Spotify? Nobody can add songs until you connect it again.')"><button class="ghost small">Disconnect</button></form>
 {% else %}
-  <ol style="padding-left:20px;margin-top:0">
+  <ol>
     <li><a href="/admin/connect" target="_blank"><b>Click here to log in to Spotify</b></a> (opens a new tab).</li>
     <li>After you approve, that tab shows a page that “can't be reached”. <b>That's expected.</b></li>
     <li>Copy the whole address from that tab (it starts <code>{{ redirect_uri }}</code>) and paste it below.</li>
   </ol>
-  <form method=post action="/admin/finish-connect"><div class=row><input name=url placeholder="Paste the address here"><button>Finish</button></div></form>
+  <form method=post action="/admin/finish-connect"><div class=row><input name=url placeholder="Paste the address here" aria-label="The address from the other tab"><button>Finish</button></div></form>
 {% endif %}
-</div>
+{% endmacro %}
+{% macro playlist() %}
+  {% if cfg.playlist_name %}<p>Songs are saved to <b>{{ cfg.playlist_name }}</b>.</p>{% endif %}
+  <form method=post action="/admin/playlist"><label for=pl>Use one of your playlists</label>
+    <div class=row><select id=pl name=playlist_id>{% for p in playlists %}<option value="{{ p.id }}" {% if p.id==cfg.playlist_id %}selected{% endif %}>{{ p.name }}</option>{% endfor %}</select><button>Use</button></div></form>
+  <form method=post action="/admin/playlist"><label for=pn>…or make a new one</label>
+    <div class=row><input id=pn name=new_name placeholder="e.g. Christmas Party 2026"><button>Create</button></div></form>
+{% endmacro %}
+{% macro rooms() %}
+  {% if cfg.rooms %}
+  <form method=post action="/admin/room"><label for=rm>Party room</label>
+    <div class=row><select id=rm name=room_ip>{% for r in cfg.rooms %}<option value="{{ r.ip }}" {% if r.ip==cfg.room_ip %}selected{% endif %}>{{ r.name }}</option>{% endfor %}</select><button>Use</button></div></form>
+  {% endif %}
+  <form method=post action="/admin/rooms" class=save><button class="{{ 'ghost small' if cfg.rooms }}">{{ 'Search for speakers again' if cfg.rooms else 'Find my Sonos speakers' }}</button></form>
+{% endmacro %}
+{% set ready = connected and cfg.playlist_id and cfg.room_ip %}
+<div class=wrap>
+<header class=top><h1>Jukebox admin</h1><nav class=links aria-label=Pages><a class="btn ghost small" href="/">Jukebox</a><a class="btn ghost small" href="/tv">TV</a><a class="btn ghost small" href="/admin/logs">Log</a><a class="btn ghost small" href="/admin/logout">Log out</a></nav></header>
+<main>
+{% if msg %}<div class=msg role=status>{{ msg }}</div>{% endif %}
+{% if error %}<div class="msg err" role=alert>{{ error }}</div>{% endif %}
+
+{% if not ready %}
+<h2>Let's get you set up</h2>
+<div class="card pad"><h3>1 · Connect Spotify</h3>{{ spotify() }}</div>
+{% if connected %}<div class="card pad"><h3>2 · Choose a playlist</h3>{{ playlist() }}</div>
+<div class="card pad"><h3>3 · Choose a room</h3>{{ rooms() }}</div>{% endif %}
+{% endif %}
 
 {% if connected %}
-<h2>2 · Playlist</h2>
-<div class="card pad">
-  {% if cfg.playlist_name %}<p style="margin-top:0">Songs are saved to <b>{{ cfg.playlist_name }}</b>.</p>{% endif %}
-  <form method=post action="/admin/playlist"><label>Use one of your playlists</label>
-    <div class=row><select name=playlist_id>{% for p in playlists %}<option value="{{ p.id }}" {% if p.id==cfg.playlist_id %}selected{% endif %}>{{ p.name }}</option>{% endfor %}</select><button>Use</button></div></form>
-  <form method=post action="/admin/playlist"><label>…or make a new one</label>
-    <div class=row><input name=new_name placeholder="e.g. Christmas Party 2026"><button>Create</button></div></form>
-</div>
-
-<h2>3 · Sonos &amp; the party</h2>
-<div class="card pad">
-  {% if cfg.rooms %}
-  <form method=post action="/admin/room"><label>Party room</label>
-    <div class=row><select name=room_ip>{% for r in cfg.rooms %}<option value="{{ r.ip }}" {% if r.ip==cfg.room_ip %}selected{% endif %}>{{ r.name }}</option>{% endfor %}</select><button>Use</button></div></form>
-  {% endif %}
-  <form method=post action="/admin/rooms" style="margin-top:10px"><button class="ghost small">{{ 'Search for speakers again' if cfg.rooms else 'Find my Sonos speakers' }}</button></form>
-
-  {% if cfg.room_ip %}
-  <hr style="border:none;border-top:1px solid var(--line);margin:16px 0">
-  <div class=status><span class="dot {{ 'on' if party }}"></span>{% if party %}Party mode is ON in {{ cfg.room_name }}{% else %}Party mode is off{% endif %}</div>
-  {% if party %}<p style="margin:8px 0 0">{% if cfg.lock_on %}🔒 Party lock is on{% if lock.count %} · blocked {{ lock.count }} takeover{{ '' if lock.count==1 else 's' }}{% endif %}{% else %}🔓 Party lock is off{% endif %}{% if cfg.max_volume %} · volume capped at {{ cfg.max_volume }}{% endif %}</p>{% endif %}
-  <p class=sub style="margin-top:6px">{% if party %}New songs go straight into the {{ cfg.room_name }} queue, and voting moves songs up.{% else %}Turn it on and songs go straight to the speaker as people add them.{% endif %}</p>
-  <div class=btns>
+<div class=cols><div>
+{% if cfg.room_ip %}
+<h2>The party</h2>
+<div class="card pad live"><div class=bg id=npbg></div>
+  <div class=status><span class="dot {{ 'on' if party }}"></span>{% if party %}Party mode is on in {{ cfg.room_name }}{% else %}Party mode is off{% endif %}</div>
+  <p class=sub style="margin-top:6px">{% if party %}{% if cfg.lock_on %}🔒 Party lock is on{% if lock.count %}, and has stopped {{ lock.count }} takeover{{ '' if lock.count==1 else 's' }}{% endif %}{% else %}🔓 Party lock is off{% endif %}{% if cfg.max_volume %} · volume capped at {{ cfg.max_volume }}{% endif %}{% else %}Turn it on and songs go straight to the {{ cfg.room_name }} speaker as people add them.{% endif %}</p>
+  <div id=npbox>
+    <div class=nprow><img id=npimg alt=""><div class=meta><div class=t id=nptitle>…</div><div class=a id=npartist></div></div></div>
+    <div class=hostrow><button class="ghost rnd" aria-label="Previous song" data-icon=prev onclick="ctl('previous')"></button><button class="rnd big" id=pp aria-label="Play or pause" onclick="ctl(window._playing?'pause':'play')"></button><button class="ghost rnd" aria-label="Next song" data-icon=next onclick="ctl('next')"></button></div>
+    <div class=volrow><span data-icon=vol></span><input type=range id=vol min=0 max=100 aria-label=Volume oninput="$('#volv').textContent=this.value;fill(this)" onchange="ctl('volume',this.value)"><span id=volv></span></div>
+  </div>
+  <div class=btns style="margin-top:18px">
     {% if not party %}
-    <form method=post action="/admin/party/start" onsubmit="return confirm('This replaces whatever is queued on {{ cfg.room_name }} with the “{{ cfg.playlist_name }}” playlist and starts playing. Go?')"><button>🎉 Start the party</button></form>
+    <form method=post action="/admin/party/start" onsubmit='return confirm({{ ("This replaces whatever is queued on " ~ cfg.room_name ~ " with the “" ~ cfg.playlist_name ~ "” playlist and starts playing. Go?")|tojson }})'><button>🎉 Start the party</button></form>
     <form method=post action="/admin/party/resume"><button class=ghost>Party mode only (keep the current queue)</button></form>
     {% else %}
-    <form method=post action="/admin/party/start" onsubmit="return confirm('Restart from the top of the playlist? This replaces the {{ cfg.room_name }} queue.')"><button class=ghost>Restart from the playlist</button></form>
-    <form method=post action="/admin/party/stop"><button class=danger>Stop party mode</button></form>
+    <form method=post action="/admin/party/start" onsubmit='return confirm({{ ("Restart from the top of the playlist? This replaces the " ~ cfg.room_name ~ " queue.")|tojson }})'><button class="ghost small">↻ Restart from the playlist</button></form>
+    <form method=post action="/admin/party/stop" onsubmit="return confirm('Stop party mode? The music carries on, but new songs won\'t go to the speaker.')"><button class="danger small">Stop party mode</button></form>
     {% endif %}
   </div>
+</div>
+{% endif %}
 
-  <div id=npbox style="margin-top:16px">
-    <div class=track><img id=npimg src="" alt=""><div class=meta><div class=t id=nptitle>…</div><div class=a id=npartist></div></div></div>
-    <div class=ctl><button class=ghost onclick="ctl('previous')">⏮</button><button id=pp onclick="ctl(window._playing?'pause':'play')">⏯</button><button class=ghost onclick="ctl('next')">⏭</button></div>
-    <label>Volume <span id=volv></span></label><input type=range id=vol min=0 max=100 oninput="$('#volv').textContent=this.value" onchange="ctl('volume',this.value)">
-  </div>
-  {% endif %}
+<h2>Party screen</h2>
+<div class="card pad screen">
+  <img class=qr src="/qr.svg" alt="QR code for guests to scan">
+  <div><p>Open <a href="/tv" target="_blank"><b>the TV page</b></a> on a TV or laptop for a full-screen display with this code.</p>
+  <p class=sub>Guests scan it to join: <a href="{{ link }}">{{ link }}</a></p>
+  <button class="ghost small" onclick="tryMsg(this)">💬 Try a comment on the TV</button></div>
 </div>
 
-<h2>4 · Party screen</h2>
-<div class="card pad">
-  <div class=row style="align-items:flex-start;gap:16px">
-    <img class=qr src="/qr.svg" alt="QR code">
-    <div><p style="margin-top:0">Open <a href="/tv" target="_blank"><b>/tv</b></a> on a TV or laptop browser for a full-screen now-playing display with this QR code.</p>
-    <p class=sub>Guests scan it to join: <a href="{{ link }}">{{ link }}</a></p>
-    <button class="ghost small" onclick="tryMsg(this)">💬 Try a comment on the TV</button></div>
-  </div>
-</div>
-
-<h2 id=look>5 · Seasonal look</h2>
-<style>.looks{display:grid;grid-template-columns:repeat(auto-fill,minmax(118px,1fr));gap:10px;margin-top:4px}
-.looks label{margin:0;cursor:pointer;background:#12151c;border:2px solid var(--line);border-radius:14px;padding:10px 6px;text-align:center;color:var(--text);font-weight:650;font-size:.88rem;line-height:1.25}
-.looks input{position:absolute;opacity:0;width:1px;height:1px}.looks label:has(input:checked){border-color:var(--accent);background:#16301f}.looks label:has(input:focus-visible){outline:2px solid var(--accent)}
-.looks .p{height:52px;display:flex;justify-content:center;align-items:center;gap:2px;font-size:34px}.looks svg{width:46px;height:46px}.looks a{display:block;font-weight:400;font-size:.8rem;margin-top:4px}</style>
+<h2 id=look>Seasonal look</h2>
 <form method=post action="/admin/theme" class="card pad">
-  <p class=sub>Dresses up the jukebox and the TV screen. <b>Automatic</b> follows the UK calendar: today that's {{ season }}.</p>
+  <p class=sub>Dresses up the jukebox and the TV. <b>Automatic</b> follows the UK calendar: today that's {{ season }}.</p>
   <div class=looks>
     <label><input type=radio name=theme value=auto {% if cfg.theme=='auto' %}checked{% endif %}><div class=p>📅</div>Automatic</label>
-    <label><input type=radio name=theme value="" {% if not cfg.theme %}checked{% endif %}><div class=p>🎵</div>Normal</label>
+    <label><input type=radio name=theme value="" {% if not cfg.theme %}checked{% endif %}><div class=p>🎵</div>Normal<a href="/tv?preview=" target="_blank">Preview TV</a></label>
     {% for id, name in themes %}<label><input type=radio name=theme value="{{ id }}" {% if cfg.theme==id %}checked{% endif %}><div class=p data-look="{{ id }}"></div>{{ name }}<a href="/tv?preview={{ id }}{{ '&countdown=20' if id=='newyear' }}" target="_blank">{{ 'Rehearse midnight' if id=='newyear' else 'Preview TV' }}</a></label>
     {% endfor %}
   </div>
-  <label>Your own greeting (optional, replaces “Merry Christmas!” and so on)</label><input name=theme_message maxlength=60 value="{{ cfg.theme_message }}" placeholder="e.g. Merry Christmas from the Simpsons">
-  <label class=check><input type=checkbox name=theme_motion {% if cfg.theme_motion %}checked{% endif %}><span><b>Moving decorations</b><br><small>Falling snow, characters walking by and so on. Turn it off if the TV struggles.</small></span></label>
-  <div style="margin-top:14px"><button>Save look</button></div>
+  <label for=greet>Your own greeting (optional, replaces “Merry Christmas!” and so on)</label><input id=greet name=theme_message maxlength=60 value="{{ cfg.theme_message }}" placeholder="e.g. Merry Christmas from the Simpsons">
+  <label class=check><input type=checkbox name=theme_motion {% if cfg.theme_motion %}checked{% endif %}><span><b>Moving decorations</b><small>Falling snow, characters walking by, and comments that bounce. Turn it off if the TV struggles.</small></span></label>
+  <div class=save><button>Save look</button></div>
 </form>
+</div><div>
 
-<h2 id=claude>6 · Claude song ideas</h2>
-<form method=post action="/admin/claude" class="card pad">
-  <div class=status><span class="dot {{ 'on' if cfg.claude_key }}"></span>{{ 'Claude is on' if cfg.claude_key else 'Claude is off' }}</div>
-  <p class=sub style="margin-top:6px">Guests can describe what they fancy (“80s songs everyone can sing”) and Claude suggests songs. Only the words they type are sent to Claude. It needs your own API key from <a href="https://platform.claude.com" target="_blank" rel=noopener>platform.claude.com</a>, which is paid for separately from a Claude subscription.</p>
-  <label>{{ 'Replace the API key (leave blank to keep it)' if cfg.claude_key else 'Claude API key' }}</label><input name=claude_key type=password autocomplete=new-password placeholder="sk-ant-…">
-  <label>Most questions per day, everyone together</label><input name=claude_per_day type=number min=0 max=5000 value="{{ cfg.claude_per_day }}">
-  <div class=btns><button>{{ 'Save' if cfg.claude_key else 'Turn on Claude' }}</button>{% if cfg.claude_key %}<button class=danger name=remove value=1>Turn off and delete the key</button>{% endif %}</div>
-</form>
-
-{% if cfg.claude_key %}<form method=post action="/admin/autodj" class="card pad">
-  <label class=check style="margin-top:0"><input type=checkbox name=autodj {% if cfg.autodj %}checked{% endif %}><span><b>🤖 Auto DJ</b><br><small>When the last song in the queue comes on, Claude picks another that suits the mood, so the music never repeats or runs dry. Guests' songs always count first. These aren't saved to your playlist.</small></span></label>
-  <label>The mood</label><input name=autodj_mood maxlength=150 value="{{ cfg.autodj_mood }}" placeholder="e.g. 90s dance and Britpop, nothing slow">
-  <div style="margin-top:14px"><button>Save auto DJ</button></div>
-</form>{% endif %}
-
-<h2>7 · Settings</h2>
+<h2>House rules</h2>
 <form method=post action="/admin/settings" class="card pad">
-  <label>Guest PIN (blank = anyone on your Wi-Fi can add)</label><input name=guest_pin value="{{ cfg.guest_pin }}" inputmode=numeric>
-  <label>Max songs per person per hour (0 = no limit)</label><input name=max_per_hour type=number min=0 value="{{ cfg.max_per_hour }}">
-  <label class=check><input type=checkbox name=block_duplicates {% if cfg.block_duplicates %}checked{% endif %}> Block songs that are already coming up</label>
-  <label class=check><input type=checkbox name=block_explicit {% if cfg.block_explicit %}checked{% endif %}> Block explicit songs (family-friendly mode)</label>
-  <label class=check><input type=checkbox name=lock_on {% if cfg.lock_on %}checked{% endif %}><span><b>🔒 Party lock</b><br><small>If a guest takes over the party speakers with Spotify, AirPlay or the Sonos app, the jukebox switches straight back. The TV is never affected.</small></span></label>
-  <label class=check><input type=checkbox name=dedications {% if cfg.dedications %}checked{% endif %}><span><b>💬 Comments on the TV</b><br><small>Guests can leave a comment on their songs. It bounces around the TV with their name on when the song plays. You can add, change or remove a comment on any song from the jukebox page.</small></span></label>
-  <label>Guests needed to skip a song (0 = guests can't skip)</label><input name=skip_votes type=number min=0 max=50 value="{{ cfg.skip_votes }}">
-  <label>Starting volume when the party starts (0 = leave as it is)</label><input name=start_volume type=number min=0 max=100 value="{{ cfg.start_volume if cfg.start_volume is not none else 20 }}">
-  <label>Volume cap during the party (0 = no cap)</label><input name=max_volume type=number min=0 max=100 value="{{ cfg.max_volume }}">
-  <label>Guest link for the QR code (leave blank to work it out automatically)</label><input name=guest_url value="{{ cfg.guest_url }}" placeholder="{{ link }}">
-  <div style="margin-top:14px"><button>Save settings</button></div>
+  <label class=check><input type=checkbox name=lock_on {% if cfg.lock_on %}checked{% endif %}><span><b>🔒 Party lock</b><small>If a guest takes over the party speakers with Spotify, AirPlay or the Sonos app, the jukebox switches straight back. The TV is never affected.</small></span></label>
+  <label class=check><input type=checkbox name=dedications {% if cfg.dedications %}checked{% endif %}><span><b>💬 Comments on the TV</b><small>Guests can leave a comment on their songs, and it bounces around the TV when the song plays. You can add, change or remove a comment on any song.</small></span></label>
+  <label class=check><input type=checkbox name=block_duplicates {% if cfg.block_duplicates %}checked{% endif %}><span><b>No repeats</b><small>Blocks songs that are already coming up.</small></span></label>
+  <label class=check><input type=checkbox name=block_explicit {% if cfg.block_explicit %}checked{% endif %}><span><b>Family-friendly</b><small>Blocks songs marked explicit.</small></span></label>
+  <div class=two>
+  <div><label for=s1>Songs per person per hour (0 = no limit)</label><input id=s1 name=max_per_hour type=number min=0 value="{{ cfg.max_per_hour }}"></div>
+  <div><label for=s2>Votes needed to skip (0 = no skipping)</label><input id=s2 name=skip_votes type=number min=0 max=50 value="{{ cfg.skip_votes }}"></div>
+  <div><label for=s3>Starting volume (0 = leave it alone)</label><input id=s3 name=start_volume type=number min=0 max=100 value="{{ cfg.start_volume if cfg.start_volume is not none else 20 }}"></div>
+  <div><label for=s4>Loudest allowed (0 = no cap)</label><input id=s4 name=max_volume type=number min=0 max=100 value="{{ cfg.max_volume }}"></div>
+  </div>
+  <label for=s5>Guest PIN (blank = anyone on your Wi-Fi can add)</label><input id=s5 name=guest_pin value="{{ cfg.guest_pin }}" inputmode=numeric autocomplete=off>
+  <label for=s6>Guest link for the QR code (blank = worked out for you)</label><input id=s6 name=guest_url value="{{ cfg.guest_url }}" placeholder="{{ link }}">
+  <div class=save><button>Save rules</button></div>
 </form>
-<form method=post action="/admin/pin" class="card pad"><b>Change the admin PIN</b>
-  <label>New PIN</label><input name=pin type=password inputmode=numeric autocomplete=new-password>
-  <label>Again</label><input name=pin2 type=password inputmode=numeric autocomplete=new-password>
-  <p class=sub style="margin:8px 0 0">Logs every other device out of the admin pages, including the TV.</p>
-  <div style="margin-top:14px"><button class=ghost>Change PIN</button></div>
-</form>
+
+<h2 id=claude>Claude</h2>
+{% if cfg.claude_key %}<form method=post action="/admin/autodj" class="card pad">
+  <label class=check><input type=checkbox name=autodj {% if cfg.autodj %}checked{% endif %}><span><b>🤖 Auto DJ</b><small>When the last song in the queue comes on, Claude picks another that suits the mood, so the music never runs dry. Guests' songs always go first. These aren't saved to your playlist.</small></span></label>
+  <label for=mood>The mood</label><input id=mood name=autodj_mood maxlength=150 value="{{ cfg.autodj_mood }}" placeholder="e.g. 90s dance and Britpop, nothing slow">
+  <div class=save><button>Save auto DJ</button></div>
+</form>{% endif %}
+<details class=fold {% if not cfg.claude_key %}open{% endif %}><summary><span class="dot {{ 'on' if cfg.claude_key }}"></span>Song ideas <small>{{ 'On, up to %s questions a day'|format(cfg.claude_per_day) if cfg.claude_key else 'Off' }}</small></summary><div>
+<form method=post action="/admin/claude">
+  <p class=sub>Guests can describe what they fancy (“80s songs everyone can sing”) and Claude suggests songs. Only the words they type are sent to Claude. It needs your own API key from <a href="https://platform.claude.com" target="_blank" rel=noopener>platform.claude.com</a>, which is paid for separately from a Claude subscription.</p>
+  <label for=ck>{{ 'Replace the API key (leave blank to keep it)' if cfg.claude_key else 'Claude API key' }}</label><input id=ck name=claude_key type=password autocomplete=new-password placeholder="sk-ant-…">
+  <label for=cd>Most questions per day, everyone together</label><input id=cd name=claude_per_day type=number min=0 max=5000 value="{{ cfg.claude_per_day }}">
+  <div class=btns><button>{{ 'Save' if cfg.claude_key else 'Turn on Claude' }}</button>{% if cfg.claude_key %}<button class=danger name=remove value=1>Turn off and delete the key</button>{% endif %}</div>
+</form></div></details>
+
+<h2>Set up</h2>
+{% if ready %}
+<details class=fold><summary>Room <small>{{ cfg.room_name }}</small></summary><div>{{ rooms() }}</div></details>
+<details class=fold><summary>Playlist <small>{{ cfg.playlist_name }}</small></summary><div>{{ playlist() }}</div></details>
+<details class=fold><summary>Spotify <small>{{ cfg.spotify_user }}</small></summary><div>{{ spotify() }}</div></details>
+{% endif %}
+<details class=fold><summary>Admin PIN</summary><div><form method=post action="/admin/pin">
+  <div class=two><div><label for=p1>New PIN</label><input id=p1 name=pin type=password inputmode=numeric autocomplete=new-password></div>
+  <div><label for=p2>Again</label><input id=p2 name=pin2 type=password inputmode=numeric autocomplete=new-password></div></div>
+  <p class=sub style="margin:10px 0 0">Logs every other device out of the admin pages, including the TV.</p>
+  <div class=save><button class=ghost>Change PIN</button></div>
+</form></div></details>
+</div></div>
 
 {% if cfg.playlist_id %}
-<h2>8 · Songs saved to the playlist{% if tracks is not none %} ({{ tracks|length }}){% endif %}</h2>
-<p class=sub>This is the saved list in Spotify, not what's playing. For tonight's queue, see <b>Up next</b> on the <a href="/">jukebox</a>.</p>
 {% if waiting %}<div class="card pad"><b>⏳ Waiting to be saved ({{ waiting|length }})</b>{% for w in waiting %}<div class=a style="margin-top:6px">{{ w.title or 'A song' }}{% if w.artists %} · {{ w.artists }}{% endif %}</div>{% endfor %}<p class=sub style="margin:10px 0 0">They're still in the queue. They'll be added to the playlist as soon as Spotify allows it.</p></div>{% endif %}
-<div class=card>
-  {% if tracks is none %}<div class=empty>Can't show the playlist just now. {{ error }}<br>Nothing has been lost.</div>{% else %}
+{% if tracks is none %}<div class="card pad"><b>Can't show the playlist just now.</b> <span class=a>Nothing has been lost.</span></div>{% else %}
+<details class=fold><summary>Songs saved to the playlist <small>{{ tracks|length }}</small></summary><div>
+<p class=sub>This is the saved list in Spotify, not what's playing. For tonight's queue, see <b>Up next</b> on the <a href="/">jukebox</a>.</p>
   {% for t in tracks %}
   <div class=track><img src="{{ t.image }}" alt="" loading=lazy><div class=meta><div class=t>{{ t.name }}</div><div class=a>{% if t.by %}<span class=by>{{ t.by }}</span> · {% endif %}{{ t.artists }}</div></div>
-    <form method=post action="/admin/remove"><input type=hidden name=uri value="{{ t.uri }}"><button class="danger small">Remove</button></form></div>
-  {% else %}<div class=empty>Empty.</div>{% endfor %}{% endif %}
-</div>
-{% if tracks %}<form method=post action="/admin/clear" onsubmit="return confirm('Remove every song from the playlist?')"><button class=danger>Empty the whole playlist</button></form>{% endif %}
+    <form method=post action="/admin/remove"><input type=hidden name=uri value="{{ t.uri }}"><button class="danger small" aria-label="Remove {{ t.name }}">Remove</button></form></div>
+  {% else %}<div class=empty>Nothing saved yet.</div>{% endfor %}
+{% if tracks %}<form method=post action="/admin/clear" class=save onsubmit="return confirm('Remove every song from the playlist?')"><button class="danger small">Empty the whole playlist</button></form>{% endif %}
+</div></details>{% endif %}
 {% endif %}
 {% endif %}
-</div>
-<div id=toast class=toast></div>
-<script src="/static/report.js"></script>
-<script src="/static/themes.js?v=4"></script>
+</main></div>
+<div id=toast class=toast role=status></div>
+<script src="{{ asset('report.js') }}"></script>
+<script src="{{ asset('ui.js') }}"></script>
+<script src="{{ asset('themes.js') }}"></script>
 <script>document.querySelectorAll('[data-look]').forEach(e=>{e.innerHTML=Theme.all[e.dataset.look].chars.slice(0,2).map(c=>Theme.pic(c)).join('')})</script>
 <script>
-const $=s=>document.querySelector(s);
-function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('show');clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove('show'),2600)}
+const fill=r=>r.style.setProperty('--v',r.value+'%');let shown='';
 function showNow(n){if(!n)return;window._playing=n.playing;$('#nptitle').textContent=n.title||'Nothing playing';$('#npartist').textContent=n.artist||'';
-  $('#npimg').src=n.art||n.image||'';$('#pp').textContent=n.playing?'⏸':'▶';if(document.activeElement!==$('#vol')){$('#vol').value=n.volume;$('#volv').textContent=n.volume}}
-async function tryMsg(b){b.disabled=true;const r=await fetch('/admin/api/try-message',{method:'POST'});b.disabled=false;toast(r.ok?'📺 Look at the TV! It stays for 30 seconds.':'Log in again')}
-async function ctl(action,value){const r=await fetch('/admin/api/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,value})});
+  const art=n.art||n.image||'';if(art!==shown||!$('#npimg').src){shown=art;$('#npimg').src=art||NOTE;$('#npbg').style.backgroundImage=art?`url('${encodeURI(decodeURI(art)).replace(/'/g,'%27')}')`:'';$('#npbg').style.opacity=art?1:0}
+  const k=n.playing?'pause':'play';if($('#pp').dataset.k!==k){$('#pp').dataset.k=k;$('#pp').innerHTML=icon(k)}if(document.activeElement!==$('#vol')){$('#vol').value=n.volume;$('#volv').textContent=n.volume;fill($('#vol'))}}
+async function tryMsg(b){b.disabled=true;let ok=false;try{ok=(await fetch('/admin/api/try-message',{method:'POST'})).ok}catch(e){}b.disabled=false;toast(ok?'📺 Look at the TV! It stays for 30 seconds.':"That didn't work. Refresh this page and try again.")}
+async function ctl(action,value){let r;try{r=await fetch('/admin/api/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,value})})}catch(e){toast("Can't reach the jukebox.");return}
   if(r.status===403){location.href='/admin/login';return}
   const d=await r.json();if(d.error)toast(d.error);else{showNow(d.now);setTimeout(poll,1500)}}
-async function poll(){if(!$('#npbox'))return;try{const d=await (await fetch('/api/queue')).json();
+async function poll(){if(!$('#npbox')||document.hidden)return;try{const d=await (await fetch('/api/queue')).json();
   if(d.party&&d.now)showNow(d.now);else{const r=await fetch('/admin/api/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'status'})});if(r.status===403){location.href='/admin/login';return}const x=await r.json();if(x.now)showNow(x.now)}}catch(e){}}
-if($('#npbox')){poll();setInterval(poll,6000)}
+if($('#npbox')){poll();setInterval(poll,6000);document.addEventListener('visibilitychange',poll)}
 </script></body></html>

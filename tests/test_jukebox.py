@@ -458,3 +458,58 @@ def test_every_answer_carries_the_version(w):
     """Open pages compare this and reload themselves after an update."""
     for url in ("/", "/api/queue", "/api/pulse"):
         assert w.phone().get(url).headers["X-Jukebox"] == w.app.VERSION
+
+
+def test_up_next_says_how_long_to_wait(w):
+    w.start(T[0], T[1], T[2])
+    w.speaker.items[1].resources[0].duration = "0:04:00"
+    d = w.phone().get("/api/queue").get_json()
+    assert [t["wait"] for t in d["upcoming"]] == [150, 390]  # 30 seconds into a 3 minute song, then a 4 minute one
+    w.speaker.state = "PAUSED_PLAYBACK"
+    w.fresh()
+    assert w.phone().get("/api/queue").get_json()["upcoming"][0]["wait"] is None
+
+
+def test_the_emoji_count_is_for_the_song_thats_on(w):
+    w.start(T[0], T[1])
+    w.app.track_song(w.app.sonos.now_playing("10.0.0.5"))
+    w.phone().post("/api/react", json={"e": "🔥"})
+    assert w.phone().get("/api/queue").get_json()["now"]["emoji"] == {"🔥": 1}
+    w.speaker.pos = 1
+    w.fresh()
+    assert w.phone().get("/api/queue").get_json()["now"]["emoji"] == {}
+
+
+def test_loved_songs_come_from_every_party(w):
+    song = lambda u, at, **k: w.app.HISTORY.add(dict({"uri": u, "title": u, "artists": "x", "image": ""}, **k), at)
+    assert w.phone().get("/api/loved").get_json() == {"songs": [], "loved": False}
+    song(T[0], 1000, emoji={"🔥": 9}, reactions=9)
+    song(T[1], 1000 + 86400)
+    song(T[2], 1300 + 86400, votes=1)
+    song(T[1], 1600 + 86400)
+    d = w.phone().get("/api/loved").get_json()
+    assert [s["uri"] for s in d["songs"]] == [T[0], T[2], T[1]] and d["loved"]
+    w.app.CFG["guest_pin"] = "99"
+    assert w.phone().get("/api/loved").status_code == 403
+
+
+def test_pages_are_small_and_files_are_kept(w):
+    import gzip
+    page = w.phone().get("/", headers={"Accept-Encoding": "gzip"})
+    html = gzip.decompress(page.data).decode()
+    assert page.headers["Content-Encoding"] == "gzip" and "</html>" in html and page.headers["Cache-Control"] == "no-cache"
+    link = re.search(r"/static/guest\.js\?v=\w{10}", html)[0]
+    for _ in range(2):  # the second one comes from memory
+        js = w.phone().get(link, headers={"Accept-Encoding": "gzip"})
+        assert "immutable" in js.headers["Cache-Control"] and b"function search" in gzip.decompress(js.data)
+    assert b"function search" in w.phone().get(link).data  # and for anything that can't unpack it
+    assert "immutable" not in w.phone().get("/static/guest.js").headers.get("Cache-Control", "")
+
+
+def test_admin_page_copes_with_awkward_names(w):
+    w.app.CFG.update(room_name="Dad's \"den\"", playlist_name="Rock 'n' Roll </script>")
+    w.spotify.playlist = [T[0]]
+    for on in (False, True):
+        w.app.CFG["party_on"] = on
+        page = w.host.get("/admin").get_data(as_text=True)
+        assert "Dad\\u0027s" in page and "Roll </script>" not in page

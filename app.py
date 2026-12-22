@@ -10,6 +10,7 @@ the Spotify login are stored in /data/config.json.
 """
 import base64
 import datetime
+import gzip
 import hashlib
 import hmac
 import io
@@ -79,7 +80,7 @@ import party
 import sonos_ctl as sonos
 from jukebox_log import clean, log
 
-VERSION = "1.6.1"
+VERSION = "1.7"
 
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
 PORT = int(os.environ.get("PORT", 8185))
@@ -233,6 +234,51 @@ def note_start():
     g.t0 = time.time()
 
 
+# ---------- quick to load ----------
+ASSETS, SQUEEZED = {}, {}
+SQUEEZE = ("text/", "application/json", "application/javascript", "application/manifest+json", "image/svg+xml")
+
+
+@app.template_global()
+def asset(name):
+    """The address of a file in static/, with a mark that changes whenever the file does. Phones can then keep it for good."""
+    path = os.path.join(app.static_folder, name)
+    stamp = os.stat(path).st_mtime_ns
+    if ASSETS.get(name, (0,))[0] != stamp:
+        with open(path, "rb") as f:
+            ASSETS[name] = (stamp, hashlib.sha256(f.read()).hexdigest()[:10])
+    return f"/static/{name}?v={ASSETS[name][1]}"
+
+
+def path_is_asset():
+    return request.path.startswith("/static/") and "v" in request.args
+
+
+def squeeze(resp):
+    """Compress anything that's text. It's about a quarter of the size over the Wi-Fi."""
+    if (resp.status_code != 200 or resp.headers.get("Content-Encoding") or not (resp.mimetype or "").startswith(SQUEEZE)
+            or "gzip" not in request.headers.get("Accept-Encoding", "")):
+        return
+    resp.direct_passthrough = False
+    data = resp.get_data()
+    if len(data) < 700:
+        return
+    key = (request.path, request.args["v"]) if path_is_asset() else None
+    small = SQUEEZED.get(key) if key else None
+    if small is None:
+        small = gzip.compress(data, 9 if key else 5)
+        if key:
+            if len(SQUEEZED) > 40:
+                SQUEEZED.clear()
+            SQUEEZED[key] = small
+    etag = resp.get_etag()[0]
+    resp.set_data(small)
+    if etag:
+        resp.set_etag(etag, weak=True)
+    resp.headers["Content-Encoding"] = "gzip"
+    resp.vary.add("Accept-Encoding")
+
+
 @app.after_request
 def log_response(resp):
     """Write down every error the app shows someone, and anything that was slow."""
@@ -256,6 +302,11 @@ def log_response(resp):
             log.info("slow: %s %s took %.1f seconds", request.method, path, took)
     except Exception:
         log.exception("couldn't log a response")
+    if path_is_asset():
+        resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    elif resp.mimetype == "text/html":
+        resp.headers.setdefault("Cache-Control", "no-cache")
+    squeeze(resp)
     resp.headers["X-Jukebox"] = VERSION  # open pages reload themselves when this changes (report.js)
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     resp.headers.setdefault("Referrer-Policy", "same-origin")
@@ -702,6 +753,9 @@ def decorate(item, me):
     return item
 
 
+TYPICAL_SONG = 215  # seconds, for the odd song that doesn't say how long it is
+
+
 def party_state(me, upcoming_limit=100):
     ip = CFG["room_ip"]
     np = sonos.now_playing(ip)
@@ -718,11 +772,16 @@ def party_state(me, upcoming_limit=100):
             np.update(title=song["title"], artist=song["artist"], art=song["art"], track_id=song["track_id"])
     upcoming = [decorate(dict(i), me) for i in q["items"] if i["index"] > cur][:upcoming_limit]
     now = decorate(dict(np), me)
+    now["emoji"] = dict(SONG["emoji"]) if now.get("uri") and now["uri"] == SONG["uri"] else {}
+    wait = max(0, np["duration"] - np["position"]) if np["playing"] else None  # seconds until each song comes on
     now["art"] = now["image"] = art_link(np["art"])
     for i in upcoming:
         i["art"] = i["image"] = art_link(i["art"])
         i["name"] = i["title"]
         i["artists"] = i["artist"]
+        i["wait"] = wait
+        if wait is not None:
+            wait += i.get("duration") or TYPICAL_SONG
     return {"party": True, "now": now, "upcoming": upcoming,
             "upcoming_total": max(0, q["size"] - np["queue_pos"]), "room": np["room"],
             "alert": recent_alert(), "skip": skip_state(now.get("uri"), me)}
@@ -965,6 +1024,15 @@ def api_recap():
     day = time.strftime("%A %d %B", time.localtime(data["started"])).replace(" 0", " ")
     return jsonify(dict(data, songs=[show(x) for x in reversed(data["songs"])], favourites=[show(x) for x in data["favourites"]],
                         day="Tonight" if back == 0 and HISTORY.current() else day, back=back, older=back + 1 < len(HISTORY.parties)))
+
+
+@app.get("/api/loved")
+@guest_api
+def api_loved():
+    """Songs to offer before anyone's searched: what went down best at every party so far, then what else has been played."""
+    songs = HISTORY.loved()
+    return jsonify(songs=[{"uri": s["uri"], "name": s["title"], "artists": s["artists"], "image": s.get("image", "")} for s in songs],
+                   loved=any(s["reactions"] or s["votes"] for s in songs))
 
 
 @app.post("/admin/api/recap/save")

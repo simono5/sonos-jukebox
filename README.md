@@ -14,16 +14,17 @@ It runs on your own Unraid server, NAS, Raspberry Pi or Windows PC, using Spotif
 - **It dresses up for the season**, from Christmas to Halloween, all by itself.
 - **It's yours.** No subscription, no ads, and it runs at home.
 
-![Three phone screens: searching with what's playing soon, leaving a comment for the TV, and the party recap](docs/phone.jpg)
+![Three phone screens: what's playing with songs to add, up next with Bump buttons, and the party recap](docs/phone.jpg)
 
 ## Features
 
 **For guests**
-- Search songs, artists and albums, and see what's **playing soon** so nobody asks for the same thing twice.
+- Search songs, artists and albums, or tap one that was **loved at your last party** and it's in the queue.
+- See what's **playing soon** and **how long until your song comes on**.
 - Tap **👍 Bump** to vote a song up the queue. The most votes plays first.
-- Send **emoji reactions** that float up the TV.
+- Send **emoji reactions** that float up the TV, with a live count for the song that's on.
 - Leave a **comment** with your song. When it plays, the comment gets its moment on the TV, then bounces around the screen with your name on it. It dresses up for the season (snow and fairy lights at Christmas, slime at Halloween) and takes its colour from the album cover.
-- See the **party recap**: a chart of the crowd's favourite songs, ranked by emoji and votes, with an **Again** button to ask for them once more.
+- See the **party recap**: the song of the night and a chart of the crowd's favourites, ranked by emoji and votes, with an **Again** button to ask for them once more.
 
 **For the host**
 - Play, pause, skip and volume from the jukebox page. Only you see these.
@@ -103,6 +104,10 @@ For several rooms, group them in the Sonos app first, then choose any speaker in
 2. Paste the key into the Claude section of the admin page.
 
 Only the words a guest types, or the Auto DJ mood you set, are sent to Claude. Your queue, playlist and anything else from Spotify never are. You can set a daily limit on the admin page, and each phone is limited to 20 questions an hour.
+
+## Updating
+
+Update it like any other container, or run the new Windows installer. Phones, the TV and the admin page refresh themselves within a few seconds.
 
 ## Privacy
 

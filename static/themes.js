@@ -160,7 +160,7 @@ function apply(th){
   }else{
     const l=document.querySelector('#logo');if(l)l.innerHTML=pic(t.chars[0],'tchar tlogo');
     const w=document.querySelector('.wrap');
-    if(w){const ft=el('div','tfoot',t.chars.slice(0,3).map(c=>pic(c,'tchar')).join('')+'<p></p>');ft.querySelector('p').textContent=words;w.appendChild(ft)}
+    if(w){const ft=el('aside','tfoot',t.chars.slice(0,3).map(c=>pic(c,'tchar')).join('')+'<p></p>');ft.querySelector('p').textContent=words;w.appendChild(ft)}
     if(move&&t.fireworks)timers.push(setInterval(firework,4200));
   }}
 document.addEventListener('click',e=>{const c=e.target.closest&&e.target.closest('.tchar');if(c)burst(c)});
