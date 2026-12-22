@@ -39,6 +39,11 @@ h2{font-size:1.8vh;letter-spacing:.3em;text-transform:uppercase;color:var(--mute
 .toast{position:fixed;top:4vh;left:50%;transform:translate(-50%,-3vh);opacity:0;background:rgba(20,22,30,.92);border:1px solid rgba(255,255,255,.15);padding:1.6vh 3vh;border-radius:2vh;font-size:2.4vh;transition:all .5s}
 .toast.show{opacity:1;transform:translate(-50%,0)}.toast b{color:var(--gold)}
 @media (orientation:portrait){.stage{grid-template-columns:1fr;align-content:center}.art,.bar,.times{width:min(70vw,40vh)}}
+.msg{font-size:2.7vh;font-style:italic;color:#fff;margin-top:1vh;overflow-wrap:anywhere}.msg:empty{display:none}
+.float{position:fixed;bottom:-9vh;font-size:7vh;z-index:5;pointer-events:none;animation:fl 5s ease-out forwards}
+@keyframes fl{0%{transform:translate3d(0,0,0) scale(.6);opacity:0}10%{opacity:1}70%{opacity:1}100%{transform:translate3d(var(--dx),-88vh,0) scale(1.15) rotate(var(--r));opacity:0}}
+#count{position:fixed;top:0;left:0;right:0;bottom:0;z-index:6;display:none;align-items:center;justify-content:center;flex-direction:column;text-align:center;font-weight:900;color:#fff;pointer-events:none}
+#count.small{bottom:auto;top:5.5vh;left:auto;right:4.5vw;font-size:4.4vh;color:var(--gold)}body.counting .tgreet span{visibility:hidden}#count.big{background:rgba(5,6,16,.82);font-size:44vh;line-height:1;font-variant-numeric:tabular-nums}#count.done{background:rgba(5,6,16,.6);font-size:13vh;color:var(--gold)}
 </style></head><body class=tv>
 <div id=bg></div><div id=bg2></div><div class=shade></div>
 <div class=stage>
@@ -48,9 +53,10 @@ h2{font-size:1.8vh;letter-spacing:.3em;text-transform:uppercase;color:var(--mute
     <div class=join><img src="/qr.svg" alt="QR code"><div><div class=big>Scan to add songs</div><div class=url>{{ link }}</div><div class=hint>Vote 👍 to bump songs up the queue</div></div></div>
   </div>
 </div>
+<div id=count></div>
 <div class=toast id=toast></div>
 <script src="/static/report.js"></script>
-<script src="/static/themes.js?v=1"></script>
+<script src="/static/themes.js?v=2"></script>
 <script>Theme.apply({{ theme|tojson }})</script>
 <script>
 const $=s=>document.querySelector(s);
@@ -64,6 +70,7 @@ function tick(){if(!base||!base.dur)return;const p=Math.min(base.dur,base.pos+(b
   const b=$('#bar');if(b)b.style.width=(100*p/base.dur)+'%';const c=$('#cur');if(c)c.textContent=fmt(p)}
 setInterval(tick,1000);
 async function load(){let d;try{d=await (await fetch('/api/queue')).json()}catch(e){return}
+  if(d.error&&lastTrack)return;  // a blip: leave the screen as it is
   if(d.theme)Theme.apply(d.theme);
   let ups=[];
   if(d.party&&d.now&&d.now.title){const n=d.now;
@@ -71,12 +78,12 @@ async function load(){let d;try{d=await (await fetch('/api/queue')).json()}catch
     const key=n.title+'|'+n.artist;
     if(key!==lastTrack){lastTrack=key;
       $('#now').innerHTML=`<img class=art src="${esc(n.image)}" alt=""><div class="lbl${n.playing?'':' paused'}" id=lbl><span class=eq><b></b><b></b><b></b></span><span id=state></span></div>
-        <div class=title>${esc(n.title)}</div><div class=artist>${esc(n.artist)}</div><div class=by>${n.by?'🎧 added by '+esc(n.by):''}</div>
+        <div class=title>${esc(n.title)}</div><div class=artist>${esc(n.artist)}</div><div class=by>${n.by?(n.by==='Auto DJ'?'🤖 picked by the auto DJ':'🎧 added by '+esc(n.by)):''}</div><div class=msg id=dmsg></div>
         <div class=bar><i id=bar></i></div><div class=times><span id=cur>0:00</span><span>${fmt(n.duration)}</span></div>`;
       setBg(n.image)}
-    $('#lbl').className='lbl'+(n.playing?'':' paused');$('#state').textContent=n.playing?'Now playing':'Paused';
+    $('#lbl').className='lbl'+(n.playing?'':' paused');$('#state').textContent=n.playing?'Now playing':'Paused';$('#dmsg').textContent=n.msg?'“'+n.msg+'”':'';
     ups=d.upcoming;
-  }else if(!d.party&&d.tracks){$('#now').innerHTML=`<div class=idle>🎵 ${esc(d.playlist_name||'Jukebox')}</div><div class=artist style="margin-top:2vh">The party starts soon. Scan the code to add your songs!</div>`;ups=d.tracks}
+  }else if(!d.party&&d.tracks){lastTrack=null;$('#now').innerHTML=`<div class=idle>🎵 ${esc(d.playlist_name||'Jukebox')}</div><div class=artist style="margin-top:2vh">The party starts soon. Scan the code to add your songs!</div>`;ups=d.tracks}
   // only redraw "Up next" when it actually changes, and only animate the new songs
   const top=ups.slice(0,6),sig=JSON.stringify(top.map(t=>[t.uri,t.votes,t.by]));
   if(sig!==window._upSig){const before=window._upUris||new Set(),firstDraw=window._upSig===undefined;
@@ -87,6 +94,25 @@ async function load(){let d;try{d=await (await fetch('/api/queue')).json()}catch
   for(const t of ups){if(!seen.has(t.uri)){seen.add(t.uri);if(!first)Theme.passBy();if(!first&&t.by)toast(`<b>${esc(t.by)}</b> added ${esc(t.name)}`)}}
   first=false;tick()}
 load();setInterval(load,4000);
+// emoji sent from phones float up the screen
+let pulse=-1;
+async function beat(){if(document.hidden)return;let d;try{d=await (await fetch('/api/pulse?after='+pulse)).json()}catch(e){return}
+  if(d.id==null)return;pulse=d.id;
+  d.items.slice(0,25).forEach((e,i)=>setTimeout(()=>{const f=document.createElement('div');f.className='float';f.textContent=e;
+    f.style.left=4+Math.random()*88+'vw';f.style.setProperty('--dx',(Math.random()*16-8)+'vw');f.style.setProperty('--r',(Math.random()*50-25)+'deg');
+    document.body.appendChild(f);setTimeout(()=>f.remove(),5100)},i*110))}
+setInterval(beat,1500);
+// New Year's Eve: a countdown from ten to midnight. /tv?countdown=20 rehearses the last 20 seconds
+const rehearse=+new URLSearchParams(location.search).get('countdown')||0,rehearseAt=Date.now()+rehearse*1000;
+let partied=false;
+function newYear(){const c=$('#count'),now=new Date();let left;
+  if(rehearse)left=(rehearseAt-Date.now())/1000;
+  else{const y=now.getMonth()===11?now.getFullYear()+1:now.getFullYear();left=(new Date(y,0,1)-now)/1000}
+  if(left>600||left<-90){if(c.style.display!=='none'&&c.style.display)c.style.display='none';return}
+  c.style.display='flex';
+  if(left<=0){if(!partied){partied=true;c.className='done';c.textContent='Happy New Year!';Theme.celebrate(60)}}
+  else{const s=Math.ceil(left);c.className=s<=10?'big':'small';document.body.classList.toggle('counting',s>10);c.textContent=s<=10?s:'🎆 '+Math.floor(s/60)+':'+String(s%60).padStart(2,'0')+' to midnight'}}
+setInterval(newYear,200);
 // hide the mouse pointer after 3 seconds without movement; show it again when it moves
 let mouseT;function wake(){document.body.classList.remove('idle-mouse');clearTimeout(mouseT);mouseT=setTimeout(()=>document.body.classList.add('idle-mouse'),3000)}
 ['mousemove','mousedown','wheel','touchstart'].forEach(e=>document.addEventListener(e,wake,{passive:true}));wake();

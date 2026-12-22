@@ -10,6 +10,7 @@ the Spotify login are stored in /data/config.json.
 """
 import base64
 import datetime
+import hashlib
 import hmac
 import io
 import json
@@ -74,10 +75,11 @@ from werkzeug.security import check_password_hash, generate_password_hash
 
 import ask_claude
 import jukebox_log
+import party
 import sonos_ctl as sonos
 from jukebox_log import clean, log
 
-VERSION = "1.4.1"
+VERSION = "1.5"
 
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
 PORT = int(os.environ.get("PORT", 8185))
@@ -92,6 +94,7 @@ ID_RE = re.compile(r"^[A-Za-z0-9]{10,40}$")
 
 app = Flask(__name__)
 app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+app.config["MAX_CONTENT_LENGTH"] = 64 * 1024  # nothing the pages send is anywhere near this big
 app.permanent_session_lifetime = 60 * 60 * 24 * 90  # remember a guest's phone for 90 days
 token_lock = threading.Lock()
 meta_lock = threading.Lock()
@@ -126,26 +129,45 @@ DEFAULTS = {
     "theme": "auto",
     "theme_motion": True,
     "theme_message": "",
+    "admin_ver": 1,  # goes up when the admin PIN changes, which logs other devices out
+    "dedications": True,
+    "skip_votes": 0,
+    "autodj": False,
+    "autodj_mood": "",
 }
 
 
 # ---------- storage ----------
-def save_json(path, data):
-    tmp = path + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(data, f, indent=1)
-    os.replace(tmp, path)
+save_lock = threading.Lock()
+
+
+def save_json(path, data, private=False):
+    """Write a file in one go, so a power cut can't leave half of it. Private files are for the owner's eyes only."""
+    text = json.dumps(data, indent=1)
+    with save_lock:
+        tmp = path + ".tmp"
+        with open(tmp, "w") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        if private:
+            os.chmod(tmp, 0o600)
+        os.replace(tmp, path)
 
 
 def load_config():
     os.makedirs(DATA_DIR, exist_ok=True)
     cfg = dict(DEFAULTS)
     if os.path.exists(CONFIG_PATH):
-        with open(CONFIG_PATH) as f:
-            cfg.update(json.load(f))
+        try:
+            with open(CONFIG_PATH) as f:
+                cfg.update(json.load(f))
+        except ValueError as e:  # damaged: keep it for a look, and start from scratch rather than not at all
+            os.replace(CONFIG_PATH, CONFIG_PATH + ".damaged")
+            print(f"config.json was damaged ({e}). It's been kept as config.json.damaged.", flush=True)
     if not cfg["secret_key"]:
         cfg["secret_key"] = secrets.token_hex(32)
-        save_json(CONFIG_PATH, cfg)
+        save_json(CONFIG_PATH, cfg, private=True)
     return cfg
 
 
@@ -157,7 +179,7 @@ jukebox_log.setup(app, DATA_DIR, lambda: [CFG.get(k) for k in (
 
 
 def save_config():
-    save_json(CONFIG_PATH, CFG)
+    save_json(CONFIG_PATH, dict(CFG), private=True)
 
 
 def load_meta():
@@ -172,19 +194,37 @@ def load_meta():
 META = load_meta()
 
 
-def save_meta():
+def save_meta():  # call with meta_lock held
+    if len(META) > 3000:  # years of parties: forget the oldest
+        for uri in sorted(META, key=lambda u: META[u].get("t", 0))[:500]:
+            del META[uri]
     save_json(ADDS_PATH, META)
 
 
+HISTORY = party.History(os.path.join(DATA_DIR, "history.json"))
+REACTIONS = party.Reactions()
+
+
 recent_adds = {}  # ip -> [timestamps], for the hourly limit
+add_lock = threading.Lock()
 search_cache = {}  # query -> (time, result)
 
 
 # ---------- guests ----------
+def is_admin():
+    return bool(session.get("admin")) and session["admin"] == CFG["admin_ver"]
+
+
+def payload():
+    """The JSON a page sent, or {} if it's missing or isn't what we expect."""
+    body = request.get_json(silent=True)
+    return body if isinstance(body, dict) else {}
+
+
 def who():
     """Who a request came from, for the log."""
     name = clean(session.get("name"), 24)
-    label = "admin" if session.get("admin") else "guest"
+    label = "admin" if is_admin() else "guest"
     return f"{label} {name} ({request.remote_addr})" if name else f"{label} ({request.remote_addr})"
 
 
@@ -216,6 +256,8 @@ def log_response(resp):
             log.info("slow: %s %s took %.1f seconds", request.method, path, took)
     except Exception:
         log.exception("couldn't log a response")
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("Referrer-Policy", "same-origin")
     return resp
 
 
@@ -265,11 +307,20 @@ def guest_name():
 
 
 def pin_ok(given, expected):
-    return hmac.compare_digest(str(given or ""), str(expected or ""))
+    return hmac.compare_digest(str(given or "").encode(), str(expected or "").encode())
+
+
+admin_tries = party.Limiter(8, 600)
+guest_tries = party.Limiter(20, 600)
+
+
+def _pin_mark():
+    """Stands for the current guest PIN in a cookie, so changing the PIN shuts out old phones."""
+    return hashlib.sha256(f"{CFG['secret_key']}:{CFG['guest_pin']}".encode()).hexdigest()[:20]
 
 
 def guest_allowed():
-    return not CFG["guest_pin"] or session.get("guest_ok") or session.get("admin")
+    return not CFG["guest_pin"] or session.get("guest_ok") == _pin_mark() or is_admin()
 
 
 def guest_api(f):
@@ -284,9 +335,24 @@ def guest_api(f):
     return wrapper
 
 
+def admin_required(f):
+    @wraps(f)
+    def wrapper(*a, **kw):
+        if not is_admin():
+            if request.path.startswith("/admin/api"):
+                return jsonify(error="Log in again"), 403
+            return redirect(url_for("admin_login"))
+        return f(*a, **kw)
+    return wrapper
+
+
 # ---------- spotify ----------
 class NotConnected(Exception):
     pass
+
+
+class LoginExpired(NotConnected):
+    """Spotify says the saved login is no good any more, so there's no point keeping it."""
 
 
 def _basic_auth():
@@ -299,7 +365,8 @@ def _token_request(data):
                       headers={"Authorization": _basic_auth()}, timeout=15)
     if r.status_code != 200:
         log.warning("Spotify login (%s) failed: %s %s", data.get("grant_type"), r.status_code, clean(r.text, 200))
-        raise NotConnected(f"Spotify login failed ({r.status_code}): {r.text[:200]}")
+        gone = r.status_code == 400 and "invalid_grant" in r.text
+        raise (LoginExpired if gone else NotConnected)(f"Spotify login failed ({r.status_code}). The log has the details.")
     return r.json()
 
 
@@ -312,11 +379,13 @@ def access_token():
         try:
             tok = _token_request({"grant_type": "refresh_token",
                                   "refresh_token": CFG["refresh_token"]})
-        except NotConnected:
+        except LoginExpired:
             CFG["refresh_token"] = None
             CFG["access_token"] = None
             save_config()
             raise NotConnected("Spotify login has expired. Reconnect it on the admin page.")
+        except NotConnected:  # Spotify is having a moment: keep the login and try again next time
+            raise NotConnected("Spotify isn't answering properly just now. Try again in a minute.")
         CFG["access_token"] = tok["access_token"]
         CFG["expires_at"] = time.time() + tok.get("expires_in", 3600)
         if tok.get("refresh_token"):
@@ -596,7 +665,6 @@ def pending_worker():
             log.warning("saving waiting songs: %s", e)
 
 
-threading.Thread(target=pending_worker, daemon=True).start()
 
 
 def is_explicit(uri, claimed):
@@ -627,7 +695,7 @@ def decorate(item, me):
     m = _entry(uri) if uri else {}
     votes = m.get("votes", [])
     item.update(uri=uri, by=m.get("by") or "", mine=bool(m.get("gid")) and m.get("gid") == me,
-                votes=len(votes), voted=me in votes)
+                votes=len(votes), voted=me in votes, msg=(m.get("msg") or "") if CFG["dedications"] else "")
     return item
 
 
@@ -654,7 +722,7 @@ def party_state(me, upcoming_limit=100):
         i["artists"] = i["artist"]
     return {"party": True, "now": now, "upcoming": upcoming,
             "upcoming_total": max(0, q["size"] - np["queue_pos"]), "room": np["room"],
-            "alert": recent_alert()}
+            "alert": recent_alert(), "skip": skip_state(now.get("uri"), me)}
 
 
 # ---------- party lock ----------
@@ -689,6 +757,9 @@ def watchdog():
                 LOCK["elapsed"] = (np["position"], now)
                 LOCK["size"] = sonos.queue(ip, around=np["queue_pos"])["size"]
                 sonos.keep_repeating(ip)
+                track_song(np)
+                if CFG["max_volume"]:
+                    sonos.cap_volume(ip, int(CFG["max_volume"]))
             if not CFG["lock_on"]:
                 LOCK["members"] = None
                 continue
@@ -712,18 +783,226 @@ def watchdog():
                         sonos.rejoin(ip, m)
                     _lock_event("Nice try! 😄 That speaker is back in the party.")
                 LOCK["members"] |= mem  # speakers you add to the group stay in it
-            if CFG["max_volume"]:
-                sonos.cap_volume(ip, int(CFG["max_volume"]))
         except Exception as e:
             log.warning("party lock: %s", e)
 
 
-threading.Thread(target=watchdog, daemon=True).start()
 
 
 def recent_alert():
     e = LOCK["event"]
     return e if e and time.time() - e["t"] < 20 else None
+
+
+# ---------- what's been played, reactions and skipping ----------
+SONG = {"uri": None, "since": 0, "noted": False, "votes": 0, "reactions": 0}
+SKIP = {"uri": None, "gids": set()}
+PLAYED_AFTER = 20  # seconds: anything skipped sooner doesn't count as played
+
+
+def track_song(np, now=None):
+    """Called every few seconds with what's playing: notes songs for the party recap."""
+    now = now or time.time()
+    uri = f"spotify:track:{np['track_id']}" if np.get("track_id") else None
+    if uri != SONG["uri"]:
+        with meta_lock:
+            m = META.get(uri) or {}
+            votes = len(m.get("votes") or [])
+            if votes:  # it's had its turn, so the votes have done their job
+                m["votes"] = []
+                save_meta()
+        SONG.update(uri=uri, since=now, noted=False, votes=votes, reactions=0)
+    if uri and np["playing"] and not SONG["noted"] and now - SONG["since"] >= PLAYED_AFTER:
+        m = _entry(uri)
+        HISTORY.add({"uri": uri, "title": np["title"], "artists": np["artist"],
+                     "image": m.get("image") or art_link(np["art"]),
+                     "by": m.get("by", ""), "gid": m.get("gid"), "duration": np["duration"],
+                     "votes": SONG["votes"], "reactions": SONG["reactions"]}, now)
+        SONG["noted"] = True
+
+
+def skip_state(uri, me):
+    need = int(CFG["skip_votes"] or 0)
+    if not need or not uri:
+        return None
+    gids = SKIP["gids"] if SKIP["uri"] == uri else set()
+    return {"need": need, "have": len(gids), "mine": me in gids}
+
+
+@app.post("/api/skip")
+@guest_api
+def api_skip():
+    """A guest has had enough of this song. When enough of them agree, it's skipped."""
+    need = int(CFG["skip_votes"] or 0)
+    if not (need and party_on()):
+        return jsonify(error="Skipping isn't switched on."), 409
+    me, uri = guest_id(), payload().get("uri")
+    with sonos.busy_lock:
+        try:
+            np = sonos.now_playing(CFG["room_ip"])
+            current = f"spotify:track:{np['track_id']}" if np.get("track_id") else None
+            if not current or current != uri:
+                return jsonify(error="That song has already finished."), 409
+            if SKIP["uri"] != current:
+                SKIP.update(uri=current, gids=set())
+            SKIP["gids"] ^= {me}
+            if len(SKIP["gids"]) >= need:
+                SKIP.update(uri=None, gids=set())
+                sonos.control(CFG["room_ip"], "next")
+                log.info("skipped %s: %d guests voted to", np["title"], need)
+                return jsonify(ok=True, skipped=True)
+        except Exception as e:
+            log.warning("skip vote: %s", e)
+            return jsonify(error="The speaker didn't answer. Try again."), 502
+    return jsonify(ok=True, skipped=False, skip=skip_state(current, me))
+
+
+@app.post("/api/react")
+@guest_api
+def api_react():
+    """An emoji that floats up the TV screen."""
+    emoji = payload().get("e")
+    if emoji not in party.REACTIONS or not party_on():
+        return jsonify(error="The party hasn't started yet."), 409
+    if not REACTIONS.add(guest_id(), emoji):
+        return jsonify(error="Steady on! 😅"), 429
+    if SONG["uri"]:
+        SONG["reactions"] += 1
+        if SONG["noted"] and SONG["reactions"] % 5 == 1:  # no need to write to disk for every tap
+            HISTORY.set_reactions(SONG["uri"], SONG["reactions"])
+    return jsonify(ok=True)
+
+
+@app.get("/api/pulse")
+def api_pulse():
+    """What the TV asks every second or so. Never touches the speaker or Spotify."""
+    try:
+        after = int(request.args.get("after", -1))
+    except ValueError:
+        after = -1
+    last, items = REACTIONS.since(after)
+    return jsonify(id=last, items=items if after >= 0 and after <= last else [])
+
+
+@app.post("/api/dedicate")
+@guest_api
+def api_dedicate():
+    """A few words to go with a song you added. They show on the TV when it plays."""
+    if not CFG["dedications"]:
+        return jsonify(error="Dedications are switched off."), 409
+    body = payload()
+    uri, msg = str(body.get("uri") or ""), clean(body.get("msg"), 80)
+    me = guest_id()
+    with meta_lock:
+        m = META.get(uri)
+        if not m or (m.get("gid") != me and not is_admin()):
+            return jsonify(error="You can only do that for songs you added."), 403
+        m["msg"] = msg
+        save_meta()
+    if msg:
+        log.info("%s dedicated %s: %s", who(), m.get("title") or uri, msg)
+    return jsonify(ok=True, msg=msg)
+
+
+@app.get("/recap")
+def recap():
+    if not guest_allowed():
+        return redirect(url_for("index"))
+    try:
+        back = max(0, int(request.args.get("back", 0)))
+    except ValueError:
+        back = 0
+    if SONG["uri"]:
+        HISTORY.set_reactions(SONG["uri"], SONG["reactions"])
+    data = HISTORY.recap(back)
+    day = time.strftime("%A %d %B", time.localtime(data["started"])).replace(" 0", " ") if data else ""
+    return render_template("recap.html", r=data, day=day, back=back, older=back + 1 < len(HISTORY.parties),
+                           theme=theme_now(), is_admin=is_admin(), msg=request.args.get("msg"),
+                           clock=lambda t: time.strftime("%H:%M", time.localtime(t)))
+
+
+@app.post("/admin/recap/save")
+@admin_required
+def recap_save():
+    """Turn a party into a Spotify playlist of its own."""
+    try:
+        back = max(0, int(request.form.get("back") or 0))
+    except ValueError:
+        back = 0
+    data = HISTORY.recap(back)
+    if not data:
+        return redirect(url_for("recap"))
+    name = time.strftime("Party, %d %B %Y", time.localtime(data["started"])).replace(", 0", ", ")
+    uris = list(dict.fromkeys(x["uri"] for x in data["songs"]))
+    p = sp("POST", "/me/playlists", json={"name": name, "public": False, "description": "Everything we played, from the Sonos Jukebox"})
+    ok = p.status_code in (200, 201)
+    for i in range(0, len(uris) if ok else 0, 50):
+        ok = ok and sp("POST", f"/playlists/{p.json()['id']}/items", json={"uris": uris[i:i + 50]}).status_code in (200, 201)
+    if ok:
+        log.info("party saved as the playlist %s", name)
+    msg = f"Saved to Spotify as “{name}”." if ok else \
+        busy_message("playlist") if spotify_busy("playlist") else "Spotify wouldn't save it. The log has the details."
+    return redirect(url_for("recap", back=back, msg=msg))
+
+
+# ---------- auto DJ ----------
+AUTODJ = {"mood": None, "ideas": [], "round": 0, "wait": 0}
+
+
+def autodj():
+    """When the last song is on, add one that suits the host's mood, so the party never repeats itself.
+    Claude only gets the mood the host typed. What's been played is checked here, not sent."""
+    if not (party_on() and CFG["autodj"] and CFG["claude_key"]) or time.time() < AUTODJ["wait"]:
+        return
+    ip = CFG["room_ip"]
+    np = sonos.now_playing(ip)
+    if not np["playing"] or not np["queue_pos"] or not sonos.media_uri(ip).startswith("x-rincon-queue:"):
+        return
+    q = sonos.queue(ip, around=np["queue_pos"])
+    if q["size"] - np["queue_pos"] > 0:
+        return
+    mood = CFG["autodj_mood"] or "Party songs everyone knows and can sing along to"
+    if AUTODJ["mood"] != mood:
+        AUTODJ.update(mood=mood, ideas=[], round=0)
+    played = [(x["uri"], x["title"], x["artists"]) for x in HISTORY.current()] + \
+             [(None, i["title"], i["artist"]) for i in q["items"]] + [(None, np["title"], np["artist"])]
+    if not AUTODJ["ideas"]:
+        if spotify_busy("search") or not count_ask():
+            AUTODJ["wait"] = time.time() + 300
+            return
+        more = f" Suggest different songs from the most obvious ones (this is list {AUTODJ['round'] + 1})." if AUTODJ["round"] else ""
+        try:
+            ideas, used = ask_claude.suggest(CFG["claude_key"], mood + more, CFG["block_explicit"])
+        except ask_claude.AskError as e:
+            log.warning("auto DJ: %s", clean(e.detail))
+            AUTODJ["wait"] = time.time() + 300
+            return
+        AUTODJ["round"] += 1
+        AUTODJ["ideas"] = [t for t in pool.map(_find_song, ideas) if t and not (CFG["block_explicit"] and t["explicit"])]
+        log.info("auto DJ picked %d songs for \"%s\" (%s)", len(AUTODJ["ideas"]), clean(mood, 60), used)
+        if not AUTODJ["ideas"]:
+            AUTODJ["wait"] = time.time() + 300
+    while AUTODJ["ideas"]:
+        t = AUTODJ["ideas"].pop(0)
+        if any(same_song((t["uri"], t["name"], t["artists"]), x) for x in played):
+            continue
+        with meta_lock:
+            META[t["uri"]] = {"gid": None, "by": "Auto DJ", "t": int(time.time()), "votes": [],
+                              "title": t["name"], "artists": t["artists"], "image": t["image"]}
+            save_meta()
+        sonos.add(ip, t["uri"])
+        log.info("auto DJ added %s - %s", t["artists"], t["name"])
+        return
+
+
+def autodj_worker():
+    while True:
+        time.sleep(10)
+        try:
+            autodj()
+        except Exception as e:
+            log.warning("auto DJ: %s", e)
+            AUTODJ["wait"] = time.time() + 120
 
 
 # ---------- seasonal looks (the art is in static/themes.js) ----------
@@ -794,16 +1073,17 @@ def guest_link():
 @app.route("/")
 def index():
     guest_id()
-    return render_template("guest.html", needs_pin=not guest_allowed(),
+    return render_template("guest.html", needs_pin=not guest_allowed(), pin=request.args.get("pin"),
+                           reactions=party.REACTIONS, dedications=CFG["dedications"],
                            playlist_name=CFG["playlist_name"], name=guest_name(),
                            ready=bool(CFG["refresh_token"] and CFG["playlist_id"]),
                            block_explicit=CFG["block_explicit"], block_duplicates=CFG["block_duplicates"],
-                           claude=bool(CFG["claude_key"]), theme=theme_now(), is_admin=bool(session.get("admin")))
+                           claude=bool(CFG["claude_key"]), theme=theme_now(), is_admin=bool(is_admin()))
 
 
 @app.route("/tv")
 def tv():  # admin only: open it on the TV once, log in, and it stays logged in
-    if not session.get("admin"):
+    if not is_admin():
         session["after_login"] = "/tv"
         return redirect(url_for("admin_login"))
     return render_template("tv.html", link=guest_link(), theme=theme_now(), playlist_name=CFG["playlist_name"])
@@ -825,7 +1105,11 @@ def _art_allowed(url):
     if u.scheme == "https" and (u.hostname or "").endswith(".scdn.co"):
         return True  # Spotify's image servers
     speakers = {r.get("ip") for r in CFG.get("rooms") or []} | {CFG.get("room_ip")}
-    return u.scheme == "http" and u.port == 1400 and u.hostname in speakers
+    try:
+        port = u.port
+    except ValueError:
+        return False
+    return u.scheme == "http" and port == 1400 and u.hostname in speakers and u.path == "/getaa"
 
 
 def art_link(url):
@@ -880,15 +1164,22 @@ def manifest():
 
 @app.post("/guest-pin")
 def guest_pin():
-    if pin_ok(request.form.get("pin"), CFG["guest_pin"]):
-        session["guest_ok"] = True
+    ip = request.remote_addr
+    if guest_tries.blocked(ip):
+        return redirect(url_for("index", pin="wait"))
+    if not pin_ok((request.form.get("pin") or "").strip(), CFG["guest_pin"]):
+        guest_tries.fail(ip)
+        return redirect(url_for("index", pin="wrong"))
+    guest_tries.ok(ip)
+    session["guest_ok"] = _pin_mark()
+    session.permanent = True
     return redirect(url_for("index"))
 
 
 @app.post("/api/name")
 @guest_api
 def api_name():
-    name = re.sub(r"\s+", " ", (request.json or {}).get("name", "")).strip()[:24]
+    name = clean(payload().get("name"), 24)
     session["name"] = name
     guest_id()
     me = session["gid"]
@@ -906,8 +1197,9 @@ def api_queue():  # read-only, so the TV screen works even with a guest PIN
     if party_on():
         try:
             return jsonify(dict(party_state(me), theme=theme_now()))
-        except Exception as e:  # speaker asleep / unreachable
+        except Exception as e:  # speaker asleep / unreachable: the pages keep showing what they had
             log.warning("sonos: %s", e)
+            return jsonify(error=f"Can't reach the {CFG['room_name']} speaker just now.", speaker=True), 503
     try:
         tracks = [decorate(t, me) for t in playlist_tracks()]
     except NotConnected as e:
@@ -999,6 +1291,17 @@ ask_lock = threading.Lock()
 ASKS_PER_HOUR = 20  # per phone
 
 
+def count_ask():
+    """Use up one of today's questions to Claude. False if there are none left."""
+    today = time.strftime("%Y-%m-%d")
+    if ask_day["day"] != today:
+        ask_day.update(day=today, count=0)
+    if ask_day["count"] >= int(CFG["claude_per_day"] or 0):
+        return False
+    ask_day["count"] += 1
+    return True
+
+
 def _find_song(want):
     """Look one of Claude's ideas up on Spotify. None if Spotify hasn't got it."""
     title, artist = (re.sub(r'["\n:]', " ", want[k])[:100].strip() for k in ("title", "artist"))
@@ -1022,8 +1325,7 @@ def api_ask():
     """Song ideas from Claude for a description like "80s songs everyone can sing"."""
     if not CFG["claude_key"]:
         return jsonify(error="Claude isn't switched on for this jukebox."), 404
-    body = request.get_json(silent=True)
-    q = clean(body.get("q") if isinstance(body, dict) else "", 200)
+    q = clean(payload().get("q"), 200)
     if len(q) < 2:
         return jsonify(error="Type what you're in the mood for first."), 400
     key, now, ip = (q.lower(), CFG["block_explicit"]), time.time(), request.remote_addr
@@ -1036,12 +1338,8 @@ def api_ask():
         stamps = [t for t in ask_times.get(ip, []) if now - t < 3600]
         if len(stamps) >= ASKS_PER_HOUR:
             return jsonify(error="You've asked Claude a lot this hour. Normal search still works."), 429
-        today = time.strftime("%Y-%m-%d")
-        if ask_day["day"] != today:
-            ask_day.update(day=today, count=0)
-        if ask_day["count"] >= int(CFG["claude_per_day"] or 0):
+        if not count_ask():
             return jsonify(error="Claude has had enough for today. Normal search still works."), 429
-        ask_day["count"] += 1
         ask_times[ip] = stamps + [now]
     try:
         ideas, used = ask_claude.suggest(CFG["claude_key"], q, CFG["block_explicit"])
@@ -1068,7 +1366,7 @@ def api_album(album_id):
     if not a:
         return jsonify(error="Couldn't open that album."), 502
     info = album_summary(a)
-    items = (a.get("tracks") or {}).get("items", [])
+    items = list((a.get("tracks") or {}).get("items", []))  # a copy: `a` is shared with everyone's cache
     nxt, offset = (a.get("tracks") or {}).get("next"), len(items)
     while nxt and offset < 200:
         page = _get(f"/albums/{album_id}/tracks", limit=50, offset=offset, market=MARKET)
@@ -1082,106 +1380,121 @@ def api_album(album_id):
     return jsonify(album=info, tracks=tracks)
 
 
+def save_to_playlist(uri):
+    """Returns (saved, try again later, what to tell people)."""
+    try:
+        r = sp("POST", f"/playlists/{CFG['playlist_id']}/items", json={"uris": [uri]})
+    except requests.RequestException:
+        return False, True, "Couldn't reach Spotify. Try again in a moment."
+    except NotConnected as e:
+        return False, True, str(e)
+    playlist_changed()
+    if r.status_code in (200, 201):
+        return True, False, None
+    if r.status_code == 429:
+        return False, True, busy_message("playlist")
+    return False, r.status_code >= 500, f"Couldn't add it ({r.status_code})."
+
+
 @app.post("/api/add")
 @guest_api
 def api_add():
     if not CFG["playlist_id"]:
         return jsonify(error="No playlist has been chosen yet."), 503
-    body = request.json or {}
-    uri = body.get("uri", "")
-    if not re.match(r"^spotify:track:[A-Za-z0-9]+$", uri):
+    body = payload()
+    uri, name, artists = str(body.get("uri") or ""), clean(body.get("name"), 200), clean(body.get("artists"), 200)
+    if not re.match(r"^spotify:track:[A-Za-z0-9]{1,40}$", uri):
         return jsonify(error="That isn't a song."), 400
 
-    ip = request.remote_addr
-    now = time.time()
-    stamps = [t for t in recent_adds.get(ip, []) if now - t < 3600]
-    limit = int(CFG["max_per_hour"] or 0)
+    phone, now = request.remote_addr, time.time()
+    stamps = [t for t in recent_adds.get(phone, []) if now - t < 3600]
+    limit = 0 if is_admin() else int(CFG["max_per_hour"] or 0)  # it's the host's party
     if limit and len(stamps) >= limit:
         return jsonify(error=f"You've added {limit} songs this hour. Give someone else a go!"), 429
     if CFG["block_explicit"] and is_explicit(uri, body.get("explicit")):
         return jsonify(error="Explicit songs are switched off for this party."), 403
 
-    me = guest_id()
-    if party_on():
-        try:
-            state = party_state(me)
-            new = (uri, body.get("name"), body.get("artists"))
-            if CFG["block_duplicates"] and any(
-                    same_song(new, (i.get("uri"), i.get("title"), i.get("artist")))
-                    for i in [state["now"]] + state["upcoming"]):
-                return jsonify(error="That song is already coming up."), 409
-        except Exception as e:
-            log.warning("couldn't check for duplicates: %s", e)
-    elif CFG["block_duplicates"] and any(same_song((uri, body.get("name"), body.get("artists")),
-                                                   (t["uri"], t["name"], t["artists"])) for t in playlist_tracks()):
-        return jsonify(error="That song is already on the playlist."), 409
+    me, new = guest_id(), (uri, name, artists)
+    with add_lock:  # two people tapping the same song at once shouldn't both get it in
+        if party_on():
+            try:
+                state = party_state(me)
+                if CFG["block_duplicates"] and any(
+                        same_song(new, (i.get("uri"), i.get("title"), i.get("artist")))
+                        for i in [state["now"]] + state["upcoming"]):
+                    return jsonify(error="That song is already coming up."), 409
+            except Exception as e:
+                log.warning("couldn't check for duplicates: %s", e)
+        elif CFG["block_duplicates"] and any(same_song(new, (t["uri"], t["name"], t["artists"])) for t in playlist_tracks()):
+            return jsonify(error="That song is already on the playlist."), 409
 
-    r = sp("POST", f"/playlists/{CFG['playlist_id']}/items", json={"uris": [uri]})
-    warning = None
-    saved = r.status_code in (200, 201)
-    playlist_changed()
-    if not saved and not (r.status_code == 429 and party_on()):
-        return jsonify(error=busy_message("playlist") if r.status_code == 429 else f"Couldn't add it ({r.status_code})."), 502
-    if not saved:  # the speaker has its own line to Spotify, so the party carries on
-        warning = "It's in the queue. Spotify is busy, so it'll be saved to the playlist later."
-    if party_on():
-        try:
-            ip = CFG["room_ip"]
-            pos = sonos.add(ip, uri)
-            np = sonos.now_playing(ip)
-            if pos and np["state"] == "STOPPED":
-                # the music had run out: start playing the song that was just added
-                sonos.reclaim(ip, int(pos) - 1)
-                LOCK["pos"] = int(pos)
-        except Exception as e:
-            log.warning("sonos add: %s", e)
-            if not saved:
-                return jsonify(error="Couldn't add it: Spotify is busy and the speaker didn't answer."), 502
-            warning = "Added to the playlist, but the speaker didn't answer."
-    if not saved:
-        save_later(uri)
+        saved, later, problem = save_to_playlist(uri)
+        if not saved and not (later and party_on()):
+            return jsonify(error=problem), 502
+        # the speaker has its own line to Spotify, so the party carries on either way
+        warning = None if saved else "It's in the queue. Spotify is busy, so it'll be saved to the playlist later."
+        if party_on():
+            try:
+                ip = CFG["room_ip"]
+                pos = sonos.add(ip, uri)
+                np = sonos.now_playing(ip)
+                if pos and np["state"] == "STOPPED":
+                    # the music had run out: start playing the song that was just added
+                    sonos.reclaim(ip, int(pos) - 1)
+                    LOCK["pos"] = int(pos)
+            except Exception as e:
+                log.warning("sonos add: %s", e)
+                if not saved:
+                    return jsonify(error="Couldn't add it: Spotify is busy and the speaker didn't answer."), 502
+                warning = "Added to the playlist, but the speaker didn't answer."
+        if not saved:
+            save_later(uri)
 
-    stamps.append(now)
-    recent_adds[ip] = stamps
-    with meta_lock:
-        META[uri] = {"gid": me, "by": guest_name(), "t": int(now), "votes": [],
-                     "title": body.get("name", ""), "artists": body.get("artists", ""),
-                     "image": body.get("image", "")}
-        save_meta()
-    log.info("%s added %s - %s", who(), clean(body.get("artists"), 80), clean(body.get("name"), 80))
+        recent_adds[phone] = stamps + [now]
+        image = str(body.get("image") or "")
+        with meta_lock:
+            META[uri] = {"gid": me, "by": guest_name(), "t": int(now), "votes": [], "title": name, "artists": artists,
+                         "image": image if _art_allowed(image) and len(image) < 300 else ""}
+            save_meta()
+    log.info("%s added %s - %s", who(), clean(artists, 80), clean(name, 80))
     return jsonify(ok=True, warning=warning)
 
 
 def remove_everywhere(uri):
-    if forget_pending(uri):  # it never got as far as the playlist
-        r = requests.Response()
-        r.status_code = 200
-    else:
-        r = sp("DELETE", f"/playlists/{CFG['playlist_id']}/items", json={"items": [{"uri": uri}]})
+    """Take a song off the saved playlist and out of the queue. Returns an error message, or None if it's gone."""
+    status, off_queue = 200, False
+    if not forget_pending(uri):  # if it was still waiting, it never got as far as the playlist
+        try:
+            status = sp("DELETE", f"/playlists/{CFG['playlist_id']}/items", json={"items": [{"uri": uri}]}).status_code
+        except requests.RequestException:
+            status = 503
     playlist_changed()
     if party_on():
         try:
-            cur = sonos.now_playing(CFG["room_ip"])["queue_pos"]
-            sonos.remove(CFG["room_ip"], uri.split(":")[-1], after_index=cur)
+            with sonos.busy_lock:
+                np = sonos.now_playing(CFG["room_ip"])
+                cur = np["queue_pos"] or LOCK["pos"]
+                off_queue = sonos.remove(CFG["room_ip"], uri.split(":")[-1], after_index=cur) is not None
         except Exception as e:
             log.warning("sonos remove: %s", e)
-    if r.status_code == 200:
-        with meta_lock:
-            META.pop(uri, None)
-            save_meta()
-    return r
+    if status != 200 and not off_queue:
+        return busy_message("playlist") if status == 429 else f"Couldn't remove it ({status})."
+    with meta_lock:
+        META.pop(uri, None)
+        save_meta()
+    return None
 
 
 @app.post("/api/remove")
 @guest_api
 def api_remove():
-    uri = (request.json or {}).get("uri", "")
+    uri = str(payload().get("uri") or "")
     owner = _entry(uri).get("gid")
     if not owner or owner != session.get("gid"):
         return jsonify(error="You can only remove songs you added."), 403
-    r = remove_everywhere(uri)
-    if r.status_code != 200:
-        return jsonify(error=f"Couldn't remove it ({r.status_code})."), 502
+    problem = remove_everywhere(uri)
+    if problem:
+        return jsonify(error=problem), 502
     return jsonify(ok=True)
 
 
@@ -1191,49 +1504,37 @@ def api_vote():
     """Thumbs-up a song that's coming up. More votes = moves up the queue."""
     if not party_on():
         return jsonify(error="Voting works once the party has started."), 409
-    uri = (request.json or {}).get("uri", "")
-    if not re.match(r"^spotify:track:[A-Za-z0-9]+$", uri):
-        return jsonify(error="Unknown song"), 400
-    me = guest_id()
-    with meta_lock:
-        m = META.setdefault(uri, {"gid": None, "by": "", "t": int(time.time()), "votes": []})
-        votes = m.setdefault("votes", [])
-        if me in votes:
-            votes.remove(me)
-            voted = False
-        else:
-            votes.append(me)
-            voted = True
-        save_meta()
-
-    if voted:
+    uri, me = str(payload().get("uri") or ""), guest_id()
+    with sonos.busy_lock:  # one vote at a time, so songs don't leapfrog each other
         try:
             sonos.invalidate()
-            state = party_state(me, upcoming_limit=150)
-            ups = state["upcoming"]
-            mine = next((i for i in ups if i["uri"] == uri), None)
-            if mine:
-                # move it in front of the first song that has fewer votes
-                target = next((i for i in ups if i["index"] < mine["index"] and i["votes"] < mine["votes"]), None)
-                if target:
-                    sonos.move(CFG["room_ip"], mine["index"], target["index"])
+            ups = party_state(me, upcoming_limit=150)["upcoming"]
         except Exception as e:
-            log.warning("sonos vote move: %s", e)
+            log.warning("sonos vote: %s", e)
+            return jsonify(error="The speaker didn't answer. Try again."), 502
+        mine = next((i for i in ups if i["uri"] == uri), None)
+        if not mine:
+            return jsonify(error="That song has already had its turn."), 409
+        with meta_lock:
+            m = META.setdefault(uri, {"gid": None, "by": "", "t": int(time.time()), "votes": [],
+                                      "title": mine["title"], "artists": mine["artist"]})
+            votes = m.setdefault("votes", [])
+            voted = me not in votes
+            votes.append(me) if voted else votes.remove(me)
+            count = len(votes)
+            save_meta()
+        if voted:
+            # move it in front of the first song that has fewer votes
+            target = next((i for i in ups if i["index"] < mine["index"] and i["votes"] < count), None)
+            if target:
+                try:
+                    sonos.move(CFG["room_ip"], mine["index"], target["index"])
+                except Exception as e:
+                    log.warning("sonos vote move: %s", e)
     return jsonify(ok=True, voted=voted)
 
 
 # ---------- admin ----------
-def admin_required(f):
-    @wraps(f)
-    def wrapper(*a, **kw):
-        if not session.get("admin"):
-            if request.path.startswith("/admin/api"):
-                return jsonify(error="Log in again"), 403
-            return redirect(url_for("admin_login"))
-        return f(*a, **kw)
-    return wrapper
-
-
 def admin_pin_set():
     return bool(ENV_ADMIN_PIN or CFG["admin_pin_hash"])
 
@@ -1249,7 +1550,9 @@ def admin_login():
     error, creating = None, not admin_pin_set()
     if request.method == "POST":
         pin = (request.form.get("pin") or "").strip()
-        if creating:
+        if admin_tries.blocked(request.remote_addr):
+            error = "Too many wrong PINs. Try again in 10 minutes."
+        elif creating:
             if len(pin) < 4:
                 error = "Use at least 4 digits."
             elif pin != (request.form.get("pin2") or "").strip():
@@ -1257,15 +1560,17 @@ def admin_login():
             else:
                 CFG["admin_pin_hash"] = generate_password_hash(pin)
                 save_config()
-                session["admin"] = True
+                session["admin"] = CFG["admin_ver"]
+                session.permanent = True
                 return redirect(url_for("admin"))
         elif admin_pin_matches(pin):
-            session["admin"] = True
+            admin_tries.ok(request.remote_addr)
+            session["admin"] = CFG["admin_ver"]
             session.permanent = True
             nxt = session.pop("after_login", "")
             return redirect(nxt if nxt in ("/tv",) else url_for("admin"))
         else:
-            time.sleep(1)
+            admin_tries.fail(request.remote_addr)
             error = "Wrong PIN"
         g.problem = error
     return render_template("login.html", error=error, creating=creating)
@@ -1419,6 +1724,11 @@ def admin_settings():
     CFG["block_duplicates"] = bool(request.form.get("block_duplicates"))
     CFG["block_explicit"] = bool(request.form.get("block_explicit"))
     CFG["lock_on"] = bool(request.form.get("lock_on"))
+    CFG["dedications"] = bool(request.form.get("dedications"))
+    try:
+        CFG["skip_votes"] = max(0, min(50, int(request.form.get("skip_votes") or 0)))
+    except ValueError:
+        pass
     try:
         CFG["max_volume"] = max(0, min(100, int(request.form.get("max_volume") or 0)))
     except ValueError:
@@ -1434,12 +1744,44 @@ def admin_settings():
     return redirect(url_for("admin", msg="Settings saved."))
 
 
+@app.post("/admin/pin")
+@admin_required
+def admin_change_pin():
+    pin = (request.form.get("pin") or "").strip()
+    if ENV_ADMIN_PIN:
+        return oops("The PIN is fixed by the ADMIN_PIN setting on the container, so change it there.")
+    if len(pin) < 4:
+        return oops("Use at least 4 digits for the PIN.")
+    if pin != (request.form.get("pin2") or "").strip():
+        return oops("The two PINs don't match.")
+    CFG["admin_pin_hash"] = generate_password_hash(pin)
+    CFG["admin_ver"] += 1
+    save_config()
+    session["admin"] = CFG["admin_ver"]
+    log.info("admin PIN changed by %s", who())
+    return redirect(url_for("admin", msg="PIN changed. Every other device, including the TV, needs to log in again."))
+
+
+@app.post("/admin/autodj")
+@admin_required
+def admin_autodj():
+    CFG["autodj"] = bool(request.form.get("autodj"))
+    CFG["autodj_mood"] = clean(request.form.get("autodj_mood"), 150)
+    save_config()
+    AUTODJ.update(mood=None, wait=0)
+    log.info("auto DJ %s", "on" if CFG["autodj"] else "off")
+    return redirect(url_for("admin", msg="Auto DJ is on. It adds a song whenever the queue runs dry." if CFG["autodj"] else "Auto DJ is off."))
+
+
 @app.post("/admin/remove")
 @admin_required
 def admin_remove():
-    r = remove_everywhere(request.form.get("uri"))
-    if r.status_code != 200:
-        return oops(f"Couldn't remove it ({r.status_code}).")
+    uri = request.form.get("uri") or ""
+    if not uri.startswith("spotify:"):
+        return oops("Pick a song to remove.")
+    problem = remove_everywhere(uri)
+    if problem:
+        return oops(problem)
     return redirect(url_for("admin", msg="Removed."))
 
 
@@ -1502,16 +1844,27 @@ def admin_party_start():
     if not (CFG["room_ip"] and CFG["playlist_id"]):
         return oops("Choose a playlist and a speaker first.")
     try:
-        sonos.start_party(CFG["room_ip"], CFG["playlist_id"], start_volume())
+        empty = not playlist_tracks()
+    except (SpotifyBusy, NotConnected, requests.RequestException):
+        empty = False  # can't tell from here, but Sonos can fetch the playlist itself
+    waiting = [p["uri"] for p in list(PENDING) if p["playlist"] == CFG["playlist_id"]]
+    try:
+        sonos.start_party(CFG["room_ip"], CFG["playlist_id"], start_volume(), empty=empty, extra=waiting)
     except Exception as e:
         log.exception("starting the party in %s failed: %s", CFG["room_name"], e)
         log_speaker(CFG["room_ip"])
         return oops(f"The speaker didn't start: {e}")
     CFG["party_on"] = True
     save_config()
-    LOCK.update(members=None, pos=1, loop_t=0)
+    LOCK.update(members=None, pos=1, loop_t=0, elapsed=(0, 0), size=0)
+    SKIP.update(uri=None, gids=set())
+    with meta_lock:  # votes belong to the last party
+        for m in META.values():
+            m["votes"] = []
+        save_meta()
     log.info("party started in %s with playlist %s", CFG["room_name"], CFG["playlist_name"])
-    return redirect(url_for("admin", msg=f"Party started in {CFG['room_name']}! 🎉"))
+    return redirect(url_for("admin", msg=f"Party started in {CFG['room_name']}! 🎉" if not empty or waiting else
+                            f"{CFG['room_name']} is ready! 🎉 The music starts with the first song someone adds."))
 
 
 @app.post("/admin/party/resume")
@@ -1554,7 +1907,7 @@ def admin_restart():
 def admin_control():
     if not CFG["room_ip"]:
         return jsonify(error="No speaker chosen"), 409
-    body = request.json or {}
+    body = payload()
     try:
         ip = CFG["room_ip"]
         action = body.get("action")
@@ -1598,8 +1951,7 @@ def client_log():
     """Errors that happened in someone's browser (sent by static/report.js)."""
     ip, now = request.remote_addr, time.time()
     stamps = [t for t in client_reports.get(ip, []) if now - t < 600]
-    body = request.get_json(silent=True)
-    body = body if isinstance(body, dict) else {}
+    body = payload()
     if body.get("message") and len(stamps) < 20:  # nobody gets to flood the log
         client_reports[ip] = stamps + [now]
         log.warning("browser error for %s on %s at %s: %s [%s]", who(), clean(body.get("page"), 40),
@@ -1620,6 +1972,9 @@ def admin_logs_download():
     return Response(jukebox_log.full_text(), mimetype="text/plain",
                     headers={"Content-Disposition": "attachment; filename=jukebox-log.txt"})
 
+
+for _worker in (watchdog, pending_worker, autodj_worker):  # last, so everything they use exists
+    threading.Thread(target=_worker, daemon=True, name=_worker.__name__).start()
 
 log.info("jukebox %s started: Python %s, SoCo %s, port %s, Spotify %s, room %s (%s), party mode %s, party lock %s",
          VERSION, platform.python_version(), sonos.soco.__version__, PORT,

@@ -47,6 +47,11 @@ def url(path=""):
 # --------------------------------------------------------------- server only
 
 def serve():
+    try:  # the full log is in the logs folder; keep this one from growing for ever
+        if os.path.getsize(LOG_PATH) > 1_000_000:
+            os.replace(LOG_PATH, LOG_PATH + ".old")
+    except OSError:
+        pass
     log = open(LOG_PATH, "a", buffering=1, encoding="utf-8")
     sys.stdout = sys.stderr = log
     print(f"\n--- {time.strftime('%Y-%m-%d %H:%M:%S')} starting on port {PORT}, data in {DATA_DIR}")

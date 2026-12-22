@@ -1,0 +1,27 @@
+<!doctype html><html lang=en><head><meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1"><link rel=icon href="/static/icon.svg">
+<title>Party recap</title><link rel=stylesheet href="/static/style.css?v=5">
+<style>.big{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin:16px 0}
+.big div{background:var(--card);border-radius:16px;padding:16px}.big b{display:block;font-size:1.35rem;font-weight:800;color:var(--gold);line-height:1.2;overflow-wrap:break-word;margin-bottom:4px}.big b.long{font-size:1.02rem}.big span{color:var(--muted);font-size:.88rem}
+.when{color:var(--muted);font-size:.82rem;flex:none;font-variant-numeric:tabular-nums}</style></head><body><div class=wrap>
+<div class=top><h1><span id=logo>🎵</span> Party recap</h1><small><a href="/">Jukebox</a></small></div>
+{% if msg %}<div class=msg>{{ msg }}</div>{% endif %}
+{% if not r %}<div class=empty>Nothing to look back on yet. Songs show up here once they've been played at a party.</div>
+{% else %}
+<p class=sub>{{ day }}, from {{ clock(r.started) }}</p>
+<div class=big>
+  <div><b>{{ r.count }} song{{ '' if r.count==1 else 's' }}</b><span>{% if r.minutes %}{{ r.minutes }} minutes of music{% else %}played{% endif %}</span></div>
+  {% if r.dj %}<div><b>{{ r.dj[0] }}</b><span>🎧 DJ of the night, with {{ r.dj[1] }} song{{ '' if r.dj[1]==1 else 's' }}</span></div>{% endif %}
+  {% if r.loved %}<div><b class=long>{{ r.loved.title }}</b><span>❤️ Crowd favourite</span></div>{% endif %}
+  {% if r.artist %}<div><b class=long>{{ r.artist[0] }}</b><span>🎤 Most played, {{ r.artist[1] }} times</span></div>{% endif %}
+  {% if r.guests > 1 %}<div><b>{{ r.guests }} people</b><span>chose the music</span></div>{% endif %}
+  {% if r.reactions %}<div><b>{{ r.reactions }}</b><span>🎉 reactions sent to the TV</span></div>{% endif %}
+</div>
+{% if is_admin %}<form method=post action="/admin/recap/save"><input type=hidden name=back value="{{ back }}"><button>Save as a Spotify playlist</button></form>{% endif %}
+<h2>What we played</h2>
+<div class=card>{% for t in r.songs|reverse %}<div class=track>{% if t.image %}<img src="{{ t.image }}" alt="" loading=lazy>{% endif %}<div class=meta><div class=t>{{ t.title }}</div><div class=a>{% if t.by %}<span class=by>{{ t.by }}</span> · {% endif %}{{ t.artists }}</div></div><div class=when>{{ clock(t.t) }}</div></div>{% endfor %}</div>
+<p style="text-align:center">{% if older %}<a href="/recap?back={{ back+1 }}">← The party before</a>{% endif %}{% if older and back %} · {% endif %}{% if back %}<a href="/recap?back={{ back-1 }}">The next party →</a>{% endif %}</p>
+{% endif %}
+</div>
+<script src="/static/report.js"></script><script src="/static/themes.js?v=2"></script><script>Theme.apply({{ theme|tojson }})</script>
+</body></html>

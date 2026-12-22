@@ -1,10 +1,10 @@
 <!doctype html><html lang=en><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1"><link rel=icon href="/static/icon.svg">
-<title>Jukebox admin</title><link rel=stylesheet href="/static/style.css?v=4">
+<title>Jukebox admin</title><link rel=stylesheet href="/static/style.css?v=5">
 <style>.ctl{display:flex;gap:10px;justify-content:center;margin:12px 0}.ctl button{font-size:1.3rem;width:64px;height:52px;padding:0}
 input[type=range]{padding:0;accent-color:var(--accent)}.btns{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}.qr{width:150px;height:150px;background:#fff;border-radius:12px;padding:8px}
 .status{display:flex;align-items:center;gap:8px;font-weight:700}.dot{width:10px;height:10px;border-radius:50%;background:var(--muted)}.dot.on{background:var(--accent);box-shadow:0 0 10px var(--accent)}</style></head><body><div class=wrap>
-<div class=top><h1>Jukebox admin</h1><small><a href="/">Jukebox</a> · <a href="/tv">TV</a> · <a href="/admin/logs">Log</a> · <a href="/admin/logout">Log out</a></small></div>
+<div class=top><h1>Jukebox admin</h1><small><a href="/">Jukebox</a> · <a href="/tv">TV</a> · <a href="/recap">Recap</a> · <a href="/admin/logs">Log</a> · <a href="/admin/logout">Log out</a></small></div>
 {% if msg %}<div class=msg>{{ msg }}</div>{% endif %}
 {% if error %}<div class="msg err">{{ error }}</div>{% endif %}
 
@@ -94,7 +94,7 @@ input[type=range]{padding:0;accent-color:var(--accent)}.btns{display:flex;gap:10
   <div class=looks>
     <label><input type=radio name=theme value=auto {% if cfg.theme=='auto' %}checked{% endif %}><div class=p>📅</div>Automatic</label>
     <label><input type=radio name=theme value="" {% if not cfg.theme %}checked{% endif %}><div class=p>🎵</div>Normal</label>
-    {% for id, name in themes %}<label><input type=radio name=theme value="{{ id }}" {% if cfg.theme==id %}checked{% endif %}><div class=p data-look="{{ id }}"></div>{{ name }}<a href="/tv?preview={{ id }}" target="_blank">Preview TV</a></label>
+    {% for id, name in themes %}<label><input type=radio name=theme value="{{ id }}" {% if cfg.theme==id %}checked{% endif %}><div class=p data-look="{{ id }}"></div>{{ name }}<a href="/tv?preview={{ id }}{{ '&countdown=20' if id=='newyear' }}" target="_blank">{{ 'Rehearse midnight' if id=='newyear' else 'Preview TV' }}</a></label>
     {% endfor %}
   </div>
   <label>Your own greeting (optional, replaces “Merry Christmas!” and so on)</label><input name=theme_message maxlength=60 value="{{ cfg.theme_message }}" placeholder="e.g. Merry Christmas from the Simpsons">
@@ -111,6 +111,12 @@ input[type=range]{padding:0;accent-color:var(--accent)}.btns{display:flex;gap:10
   <div class=btns><button>{{ 'Save' if cfg.claude_key else 'Turn on Claude' }}</button>{% if cfg.claude_key %}<button class=danger name=remove value=1>Turn off and delete the key</button>{% endif %}</div>
 </form>
 
+{% if cfg.claude_key %}<form method=post action="/admin/autodj" class="card pad">
+  <label class=check style="margin-top:0"><input type=checkbox name=autodj {% if cfg.autodj %}checked{% endif %}><span><b>🤖 Auto DJ</b><br><small>When the last song in the queue comes on, Claude picks another that suits the mood, so the music never repeats or runs dry. Guests' songs always count first. These aren't saved to your playlist.</small></span></label>
+  <label>The mood</label><input name=autodj_mood maxlength=150 value="{{ cfg.autodj_mood }}" placeholder="e.g. 90s dance and Britpop, nothing slow">
+  <div style="margin-top:14px"><button>Save auto DJ</button></div>
+</form>{% endif %}
+
 <h2>7 · Settings</h2>
 <form method=post action="/admin/settings" class="card pad">
   <label>Guest PIN (blank = anyone on your Wi-Fi can add)</label><input name=guest_pin value="{{ cfg.guest_pin }}" inputmode=numeric>
@@ -118,10 +124,18 @@ input[type=range]{padding:0;accent-color:var(--accent)}.btns{display:flex;gap:10
   <label class=check><input type=checkbox name=block_duplicates {% if cfg.block_duplicates %}checked{% endif %}> Block songs that are already coming up</label>
   <label class=check><input type=checkbox name=block_explicit {% if cfg.block_explicit %}checked{% endif %}> Block explicit songs (family-friendly mode)</label>
   <label class=check><input type=checkbox name=lock_on {% if cfg.lock_on %}checked{% endif %}><span><b>🔒 Party lock</b><br><small>If a guest takes over the party speakers with Spotify, AirPlay or the Sonos app, the jukebox switches straight back. The TV is never affected.</small></span></label>
+  <label class=check><input type=checkbox name=dedications {% if cfg.dedications %}checked{% endif %}><span><b>💬 Dedications</b><br><small>Guests can add a few words to their songs, which show on the TV when they play.</small></span></label>
+  <label>Guests needed to skip a song (0 = guests can't skip)</label><input name=skip_votes type=number min=0 max=50 value="{{ cfg.skip_votes }}">
   <label>Starting volume when the party starts (0 = leave as it is)</label><input name=start_volume type=number min=0 max=100 value="{{ cfg.start_volume if cfg.start_volume is not none else 20 }}">
   <label>Volume cap during the party (0 = no cap)</label><input name=max_volume type=number min=0 max=100 value="{{ cfg.max_volume }}">
   <label>Guest link for the QR code (leave blank to work it out automatically)</label><input name=guest_url value="{{ cfg.guest_url }}" placeholder="{{ link }}">
   <div style="margin-top:14px"><button>Save settings</button></div>
+</form>
+<form method=post action="/admin/pin" class="card pad"><b>Change the admin PIN</b>
+  <label>New PIN</label><input name=pin type=password inputmode=numeric autocomplete=new-password>
+  <label>Again</label><input name=pin2 type=password inputmode=numeric autocomplete=new-password>
+  <p class=sub style="margin:8px 0 0">Logs every other device out of the admin pages, including the TV.</p>
+  <div style="margin-top:14px"><button class=ghost>Change PIN</button></div>
 </form>
 
 {% if cfg.playlist_id %}
@@ -141,7 +155,7 @@ input[type=range]{padding:0;accent-color:var(--accent)}.btns{display:flex;gap:10
 </div>
 <div id=toast class=toast></div>
 <script src="/static/report.js"></script>
-<script src="/static/themes.js?v=1"></script>
+<script src="/static/themes.js?v=2"></script>
 <script>document.querySelectorAll('[data-look]').forEach(e=>{e.innerHTML=Theme.all[e.dataset.look].chars.slice(0,2).map(c=>Theme.pic(c)).join('')})</script>
 <script>
 const $=s=>document.querySelector(s);

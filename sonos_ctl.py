@@ -13,7 +13,10 @@ from soco.plugins.sharelink import ShareLinkPlugin
 
 from jukebox_log import log
 
+soco.config.REQUEST_TIMEOUT = 6  # one sleeping speaker mustn't hold everyone up (SoCo waits 20 seconds)
+
 _lock = threading.RLock()
+busy_lock = threading.RLock()  # for jobs that read the queue and then change it
 _cache = {}
 TRACK_RE = re.compile(r"spotify:track:([A-Za-z0-9]+)")
 
@@ -21,9 +24,17 @@ TRACK_RE = re.compile(r"spotify:track:([A-Za-z0-9]+)")
 def _cached(key, ttl, fn):
     now = time.time()
     hit = _cache.get(key)
-    if hit and now - hit[0] < ttl:
+    if hit and now - hit[0] < (ttl if not isinstance(hit[1], Exception) else 5):
+        if isinstance(hit[1], Exception):
+            raise hit[1]
         return hit[1]
-    val = fn()
+    if len(_cache) > 60:
+        _cache.clear()
+    try:
+        val = fn()
+    except Exception as e:  # remember for a few seconds, so phones don't queue up behind a dead speaker
+        _cache[key] = (time.time(), e)
+        raise
     _cache[key] = (now, val)
     return val
 
@@ -165,13 +176,24 @@ def move(ip, from_index, before_index):
         invalidate()
 
 
-def start_party(ip, playlist_id, volume=None):
+def start_party(ip, playlist_id, volume=None, empty=False, extra=()):
+    """Clear the queue and play the playlist, then any `extra` songs that aren't saved to it yet.
+    With nothing to play, the room just gets ready: the first song added starts the music."""
     with _lock:
         c = _coord(ip)
         if volume:
             c.group.volume = max(1, min(100, int(volume)))  # set before the music starts
         c.clear_queue()
-        ShareLinkPlugin(c).add_share_link_to_queue(f"spotify:playlist:{playlist_id}")
+        links = ShareLinkPlugin(c)
+        if not empty:
+            links.add_share_link_to_queue(f"spotify:playlist:{playlist_id}")
+        for uri in extra:
+            links.add_share_link_to_queue(uri)
+        if empty and not extra:
+            c.avTransport.SetAVTransportURI([
+                ("InstanceID", 0), ("CurrentURI", f"x-rincon-queue:{c.uid}#0"), ("CurrentURIMetaData", "")])
+            invalidate()
+            return
         # Switch to the queue first: a speaker on TV sound refuses a play mode (UPnP error 712)
         c.play_from_queue(0)
         try:

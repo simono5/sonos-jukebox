@@ -1,0 +1,360 @@
+import datetime
+import re
+import time
+
+import party
+
+T = [f"spotify:track:t{i}" for i in range(8)]
+
+
+def queue(client):
+    return client.get("/api/queue").get_json()
+
+
+# ---------- the party ----------
+def test_party_starts_even_from_tv_sound(w):
+    w.speaker.source = "x-sonos-htastream:X:spdif"
+    r = w.start(T[0], T[1])
+    assert "Party+started" in r.location and w.app.CFG["party_on"]
+    assert w.speaker.state == "PLAYING" and w.speaker.mode == "REPEAT_ALL" and not w.speaker.tv
+
+
+def test_party_from_an_empty_playlist_plays_the_first_song_added(w):
+    w.speaker.source = "x-sonos-htastream:X:spdif"
+    assert "ready" in w.start().location
+    assert w.add(w.phone(), T[2]).get_json()["ok"]
+    assert w.speaker.state == "PLAYING" and w.titles() == ["Take On Me"]
+
+
+def test_tv_takes_over_then_play_and_skip_bring_the_party_back(w):
+    w.start(T[0], T[1], T[2])
+    for action in ("play", "next", "previous"):
+        w.speaker.source = "x-sonos-htastream:X"
+        w.fresh()
+        assert queue(w.phone())["now"]["playing"] is False
+        w.fresh()
+        assert w.host.post("/admin/api/control", json={"action": action}).status_code == 200
+        assert not w.speaker.tv
+
+
+def test_tv_with_no_party_explains_itself(w):
+    w.speaker.source = "x-sonos-htastream:X"
+    r = w.host.post("/admin/api/control", json={"action": "pause"})
+    assert r.status_code == 409 and "playing the TV" in r.get_json()["error"]
+
+
+def test_sleeping_speaker_is_reported_and_costs_spotify_nothing(w):
+    w.start(T[0])
+    w.speaker.dead = True
+    w.fresh()
+    w.spotify.calls.clear()
+    r = w.phone().get("/api/queue")
+    assert r.status_code == 503 and "Lounge" in r.get_json()["error"] and not w.spotify.calls
+
+
+def test_volume_cap_is_only_ever_a_cap(w):
+    w.app.sonos.cap_volume("x", 25)
+    assert w.speaker.volume == 25
+    w.speaker.volume = 10
+    w.app.sonos.cap_volume("x", 25)
+    assert w.speaker.volume == 10
+
+
+# ---------- adding and removing ----------
+def test_add_goes_to_queue_and_playlist(w):
+    w.start(T[0])
+    assert w.add(w.phone(), T[1]).get_json() == {"ok": True, "warning": None}
+    assert w.titles()[-1] == "Africa" and T[1] in w.spotify.playlist
+
+
+def test_duplicates_are_spotted_even_as_another_version(w):
+    w.start(T[0], T[7])
+    p = w.phone()
+    r = p.post("/api/add", json={"uri": "spotify:track:zz", "name": "Wonderwall", "artists": "Oasis"})
+    assert r.status_code == 409
+    assert p.post("/api/add", json={"uri": "spotify:track:zy", "name": "Wonderwall (Live)", "artists": "Oasis"}).status_code == 200
+
+
+def test_hourly_limit_is_for_guests_not_the_host(w):
+    w.app.CFG["max_per_hour"] = 1
+    w.start(T[0])
+    p = w.phone()
+    assert w.add(p, T[1]).status_code == 200 and w.add(p, T[2]).status_code == 429
+    w.app.recent_adds["127.0.0.1"] = [time.time()] * 50
+    assert w.add(w.host, T[3]).status_code == 200
+
+
+def test_only_your_own_songs_can_be_removed(w):
+    w.start(T[0])
+    mine, other = w.phone(), w.phone()
+    w.add(mine, T[1])
+    assert other.post("/api/remove", json={"uri": T[1]}).status_code == 403
+    w.fresh()
+    assert mine.post("/api/remove", json={"uri": T[1]}).get_json()["ok"]
+    assert "Africa" not in w.titles() and T[1] not in w.spotify.playlist
+
+
+def test_rubbish_input_never_crashes_the_app(w):
+    w.start(T[0])
+    p = w.phone()
+    for url in ("add", "remove", "vote", "react", "skip", "dedicate", "ask", "name", "client-log"):
+        for kw in ({"json": [1]}, {"json": None}, {"data": "x"}, {"json": {"uri": 5, "name": 7, "e": [], "msg": {}, "q": 3}}):
+            assert p.post(f"/api/{url}", **kw).status_code < 500, (url, kw)
+    assert w.host.post("/admin/remove").status_code == 302
+
+
+# ---------- Spotify having a bad day ----------
+def test_songs_added_while_blocked_play_now_and_save_later(w):
+    w.start(T[0])
+    w.spotify.blocked.add("playlist")
+    r = w.add(w.phone(), T[1]).get_json()
+    assert r["ok"] and "later" in r["warning"] and w.titles()[-1] == "Africa"
+    assert b"Waiting to be saved (1)" in w.host.get("/admin").data
+    w.app.save_pending()
+    assert T[1] not in w.spotify.playlist
+    w.spotify.blocked.clear()
+    w.app.BUSY["playlist"] = 0
+    w.app.save_pending()
+    assert w.spotify.playlist.count(T[1]) == 1 and not w.app.PENDING
+
+
+def test_spotify_unreachable_mid_party_still_plays(w):
+    w.start(T[0])
+    w.spotify.fail = True
+    assert w.add(w.phone(), T[1]).get_json()["ok"] and w.titles()[-1] == "Africa"
+
+
+def test_unsaved_songs_are_included_when_the_party_restarts(w):
+    w.start(T[0])
+    w.spotify.blocked.add("playlist")
+    w.add(w.phone(), T[1])
+    w.start()
+    assert w.titles() == ["Dancing Queen", "Africa"]
+
+
+def test_playlist_block_leaves_search_alone_and_stops_asking(w):
+    w.spotify.blocked.add("playlist")
+    p = w.phone()
+    for _ in range(10):
+        assert p.get("/api/queue").status_code == 503
+    assert len(w.spotify.calls) == 1
+    assert p.get("/api/search?q=africa").get_json()["songs"]
+    page = w.host.get("/admin").data.decode()
+    assert "Nothing has been lost" in page and ">Empty.<" not in page
+
+
+def test_open_pages_share_one_copy_of_the_playlist(w):
+    for _ in range(50):
+        w.phone().get("/api/queue")
+    assert len(w.spotify.calls) == 1
+
+
+def test_a_spotify_outage_doesnt_throw_the_login_away(w, monkeypatch):
+    from conftest import Reply
+    answer = {"r": Reply(503, {"error": "server_error"})}
+    monkeypatch.setattr(w.app.requests, "post", lambda *a, **k: answer["r"])
+    w.app.CFG.update(expires_at=0, playlist_id="p1")
+    assert w.phone().get("/api/queue").status_code == 503 and w.app.CFG["refresh_token"] == "r"
+    answer["r"] = Reply(400, {"error": "invalid_grant"})
+    assert w.phone().get("/api/queue").status_code == 503 and w.app.CFG["refresh_token"] is None
+
+
+def test_opening_an_album_twice_doesnt_double_it(w):
+    p = w.phone()
+    counts = [len(p.get("/api/album/abcdefghijkl").get_json()["tracks"]) for _ in range(3)]
+    assert counts == [2, 2, 2]
+
+
+# ---------- votes, skipping, reactions, dedications ----------
+def test_votes_move_songs_up_and_are_used_up_when_played(w):
+    w.start(T[0], T[1], T[2], T[6])
+    a, b = w.phone(), w.phone()
+    assert a.post("/api/vote", json={"uri": T[6]}).get_json()["voted"]
+    assert w.titles()[1] == "Livin' On A Prayer"
+    w.fresh()
+    a.post("/api/vote", json={"uri": T[2]})
+    b.post("/api/vote", json={"uri": T[2]})
+    assert w.titles()[1:3] == ["Take On Me", "Livin' On A Prayer"]
+    w.speaker.pos = 1
+    w.fresh()
+    w.app.track_song(w.app.sonos.now_playing("x"))
+    assert w.app.META[T[2]]["votes"] == []
+    assert a.post("/api/vote", json={"uri": T[0]}).status_code == 409  # already played
+
+
+def test_skip_needs_enough_different_people(w):
+    w.start(T[0], T[1])
+    a, b = w.phone(), w.phone()
+    assert a.post("/api/skip", json={"uri": T[0]}).status_code == 409  # off by default
+    w.app.CFG["skip_votes"] = 2
+    assert a.post("/api/skip", json={"uri": T[0]}).get_json()["skip"]["have"] == 1
+    assert a.post("/api/skip", json={"uri": T[0]}).get_json()["skip"]["have"] == 0  # changed their mind
+    a.post("/api/skip", json={"uri": T[0]})
+    assert b.post("/api/skip", json={"uri": T[0]}).get_json()["skipped"] and w.speaker.pos == 1
+    w.fresh()
+    assert a.post("/api/skip", json={"uri": T[0]}).status_code == 409  # that one's over
+
+
+def test_reactions_reach_the_tv_once_and_are_limited(w):
+    w.start(T[0])
+    tv, p = w.phone(), w.phone()
+    last = tv.get("/api/pulse").get_json()["id"]
+    assert p.post("/api/react", json={"e": "🔥"}).status_code == 200
+    assert p.post("/api/react", json={"e": "<b>"}).status_code == 409
+    d = tv.get(f"/api/pulse?after={last}").get_json()
+    assert d["items"] == ["🔥"] and tv.get(f"/api/pulse?after={d['id']}").get_json()["items"] == []
+    assert 429 in [p.post("/api/react", json={"e": "🔥"}).status_code for _ in range(15)]
+
+
+def test_dedications(w):
+    w.start(T[0])
+    mine, other = w.phone(), w.phone()
+    w.add(mine, T[1])
+    assert other.post("/api/dedicate", json={"uri": T[1], "msg": "x"}).status_code == 403
+    assert mine.post("/api/dedicate", json={"uri": T[1], "msg": "For <b>Mum</b>\n" + "x" * 200}).status_code == 200
+    w.fresh()
+    msg = queue(other)["upcoming"][0]["msg"]
+    assert msg.startswith("For <b>Mum</b> x") and len(msg) == 80
+    w.app.CFG["dedications"] = False
+    w.fresh()
+    assert queue(other)["upcoming"][0]["msg"] == ""
+
+
+# ---------- recap ----------
+def test_recap_counts_only_songs_that_really_played(w):
+    w.start(T[0], T[1])
+    now = time.time()
+    np = w.app.sonos.now_playing("x")
+    w.app.track_song(np, now)
+    w.app.track_song(np, now + 5)
+    assert not w.app.HISTORY.parties
+    w.app.track_song(np, now + 21)
+    w.app.track_song(np, now + 60)
+    assert w.app.HISTORY.recap()["count"] == 1
+    page = w.phone().get("/recap").data.decode()
+    assert "Dancing Queen" in page and "Save as" not in page
+    assert "Save as" in w.host.get("/recap").data.decode()
+    r = w.host.post("/admin/recap/save", data={"back": 0})
+    assert "Saved" in r.location and w.spotify.made[0][1:] == [T[0]]
+    assert w.phone().get("/recap?back=9").status_code == 200
+
+
+def test_history_splits_parties_and_survives_a_restart(tmp_path):
+    h = party.History(str(tmp_path / "h.json"))
+    h.add({"uri": "a", "title": "A", "artists": "X", "gid": "1", "by": "Jo", "votes": 2}, 1000)
+    h.add({"uri": "b", "title": "B", "artists": "X", "gid": "1", "by": "Jo"}, 1200)
+    h.add({"uri": "c", "title": "C", "artists": "Y"}, 1200 + 5 * 3600)
+    h = party.History(str(tmp_path / "h.json"))
+    assert len(h.parties) == 2
+    r = h.recap(1)
+    assert r["dj"] == ("Jo", 2) and r["loved"]["title"] == "A" and r["artist"] == ("X", 2)
+
+
+# ---------- Claude ----------
+def test_claude_gets_only_the_words_and_picks_originals(w):
+    p = w.phone()
+    assert p.post("/api/ask", json={"q": "happy songs"}).status_code == 404
+    w.app.CFG["claude_key"] = "sk-ant-secret"
+    songs = p.post("/api/ask", json={"q": "happy songs"}).get_json()["songs"]
+    assert [s["uri"] for s in songs] == [T[0], T[4]]  # Pharrell's own, not the wind band; the made-up one is dropped
+    assert w.claude.asked == ["happy songs"]
+    p.post("/api/ask", json={"q": "Happy songs"})
+    assert len(w.claude.asked) == 1  # remembered
+
+
+def test_auto_dj_adds_one_new_song_only_when_the_last_is_on(w):
+    w.app.CFG.update(claude_key="k", autodj=True, autodj_mood="happy party")
+    w.start(T[0], T[1])
+    w.app.autodj()
+    assert not w.claude.asked
+    w.speaker.pos = 1
+    w.fresh()
+    w.app.autodj()
+    assert w.claude.asked == ["happy party"]
+    assert w.titles() == ["Dancing Queen", "Africa", 'Happy - From "Despicable Me 2"']  # Dancing Queen isn't repeated
+    w.fresh()
+    w.app.autodj()
+    assert len(w.titles()) == 3 and T[4] not in w.spotify.playlist
+
+
+def test_auto_dj_backs_off_when_claude_is_down(w):
+    w.app.CFG.update(claude_key="k", autodj=True)
+    w.start(T[0])
+    w.claude.status = 500
+    for _ in range(3):
+        w.fresh()
+        w.app.autodj()
+    assert len(w.claude.asked) == 1
+
+
+# ---------- getting in ----------
+def test_pin_guessing_is_stopped_and_changing_it_logs_others_out(w):
+    p = w.phone()
+    for _ in range(8):
+        p.post("/admin/login", data={"pin": "0000"})
+    assert b"Too many" in p.post("/admin/login", data={"pin": "4321"}).data
+    w.app.admin_tries.fails.clear()
+    assert p.post("/admin/login", data={"pin": "4321"}).status_code == 302 and p.get("/admin").status_code == 200
+    assert "match" in w.host.post("/admin/pin", data={"pin": "9999", "pin2": "9998"}).location
+    w.host.post("/admin/pin", data={"pin": "9999", "pin2": "9999"})
+    assert w.host.get("/admin").status_code == 200 and p.get("/admin").status_code == 302
+
+
+def test_guest_pin(w):
+    w.app.CFG["guest_pin"] = "12é4"
+    p = w.phone()
+    assert p.get("/api/search?q=x").status_code == 403 and p.get("/recap").status_code == 302
+    assert "wrong" in p.post("/guest-pin", data={"pin": "nope"}).location
+    p.post("/guest-pin", data={"pin": "12é4"})
+    assert p.get("/api/search?q=africa").status_code == 200
+    w.app.CFG["guest_pin"] = "new"
+    assert p.get("/api/search?q=africa").status_code == 403
+
+
+def test_admin_pages_need_admin(w):
+    p = w.phone()
+    for rule in w.app.app.url_map.iter_rules():
+        if rule.rule.startswith("/admin") and rule.endpoint not in ("admin_login", "admin_logout"):
+            for method in rule.methods & {"GET", "POST"}:
+                assert p.open(rule.rule, method=method).status_code in (302, 403), rule.rule
+
+
+def test_art_only_comes_from_speakers_and_spotify(w):
+    ok = w.app._art_allowed
+    assert ok("http://10.0.0.5:1400/getaa?s=1&u=x") and ok("https://i.scdn.co/image/abc")
+    for bad in ("http://10.0.0.5:1400/reboot", "http://10.0.0.9:1400/getaa", "http://10.0.0.5:99999/getaa", "file:///etc/passwd",
+                "https://evil-scdn.co/x", "http://192.168.1.1/"):
+        assert not ok(bad), bad
+
+
+# ---------- the rest ----------
+def test_every_page_renders(w):
+    w.app.CFG["claude_key"] = "k"
+    w.start(T[0], T[1])
+    for look in [""] + [t[0] for t in w.app.THEMES]:
+        w.host.post("/admin/theme", data={"theme": look, "theme_message": "<script>x</script>"})
+        for url in ("/", "/tv", "/admin", "/recap", "/admin/logs", "/admin/logs?all=1", "/admin/logs/download", "/qr.svg", "/manifest.webmanifest"):
+            r = w.host.get(url)
+            assert r.status_code == 200, url
+            assert b"<script>x</script>" not in r.data
+
+
+def test_settings_save_and_ignore_nonsense(w):
+    w.host.post("/admin/settings", data={"skip_votes": "3", "dedications": "on", "max_volume": "abc", "start_volume": "500"})
+    assert w.app.CFG["skip_votes"] == 3 and w.app.CFG["dedications"] and w.app.CFG["start_volume"] == 100 and w.app.CFG["max_volume"] == 0
+
+
+def test_uk_seasons(w):
+    D, s = datetime.date, w.app.season
+    assert [str(w.app.easter(y)) for y in (2025, 2026, 2027, 2028)] == ["2025-04-20", "2026-04-05", "2027-03-28", "2028-04-16"]
+    for day, look in {D(2026, 12, 25): "christmas", D(2026, 12, 31): "newyear", D(2027, 1, 3): "", D(2027, 2, 9): "pancake",
+                      D(2027, 2, 14): "valentines", D(2027, 3, 17): "stpatricks", D(2027, 3, 28): "easter", D(2027, 5, 3): "summer",
+                      D(2027, 8, 30): "summer", D(2027, 7, 1): "", D(2027, 10, 31): "halloween", D(2027, 11, 5): "bonfire"}.items():
+        assert s(day) == look, day
+
+
+def test_secrets_never_reach_the_log(w):
+    w.app.CFG["claude_key"] = "sk-ant-very-secret"
+    w.app.log.error("oops sk-ant-very-secret https://x/?code=abcdef&state=1")
+    text = w.app.jukebox_log.full_text()
+    assert "very-secret" not in text and "abcdef" not in text and re.search(r"oops \[hidden\]", text)

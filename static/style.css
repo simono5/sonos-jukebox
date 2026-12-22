@@ -90,3 +90,13 @@ a{color:var(--accent)}small{color:var(--muted)}code{background:#12151c;padding:2
 .soon .t{font-weight:650;font-size:.9rem}.soon .a{color:var(--muted);font-size:.8rem}.soon .w{font-size:.75rem;min-height:1em}.soon .w b{color:var(--accent2)}
 .chips button{flex:none;border-radius:999px;font-weight:600}
 .askbtn{width:100%;margin-bottom:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-color:rgba(245,196,81,.5)}
+
+/* reactions, skip, dedications */
+.fun{display:flex;gap:8px;flex-wrap:wrap;margin:-2px 0 12px}.fun button{flex:1 1 44px;padding:8px 0;font-size:1.25rem;line-height:1.3;border-radius:12px;background:var(--card)}
+.fun .skip{flex:2 1 110px;font-size:.92rem;white-space:nowrap}.fun .skip.on{border-color:var(--gold);color:var(--gold)}
+.float{position:fixed;font-size:28px;z-index:70;pointer-events:none;animation:floatup 1.300s ease-out forwards}
+@keyframes floatup{0%{transform:scale(.7);opacity:1}100%{transform:translateY(-130px) scale(1.500);opacity:0}}
+.dmsg{font-style:italic;font-size:.86rem;color:var(--gold);overflow-wrap:anywhere}
+.ded{display:inline-block;font-size:.84rem;cursor:pointer;margin-top:3px}
+.fun .skip{flex:1 1 100px}
+@media (max-width:420px){.fun button{flex-basis:38px;font-size:1.1rem}.fun .skip{flex-basis:84px;font-size:.84rem}}

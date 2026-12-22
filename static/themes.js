@@ -117,7 +117,7 @@ function passBy(id){if(!layer||calm()||document.hidden)return;const t=THEMES[cur
   const e=el('div','twalk'+(t.hop&&id==='bunny'?' hop':'')+(t.float?' float':''),pic(id));layer.appendChild(e);setTimeout(()=>e.remove(),15500)}
 function flyBy(){const t=THEMES[cur&&cur.name];if(!layer||calm()||document.hidden||!t.fly)return;
   const e=el('div','tfly',pic(t.fly));layer.appendChild(e);setTimeout(()=>e.remove(),13500)}
-function firework(){if(!layer||calm()||document.hidden)return;const e=el('div','tfw'),c=pick(['#ff5d73','#ffd166','#5cc8ff','#7ae582','#c77dff','#fff']),r=TV()?16:22;
+function firework(force){if(!layer||(force!==true&&calm())||document.hidden)return;const e=el('div','tfw'),c=pick(['#ff5d73','#ffd166','#5cc8ff','#7ae582','#c77dff','#fff']),r=TV()?16:22;
   e.style.left=rnd(8,92)+'%';e.style.top=rnd(8,50)+'%';e.style.setProperty('--c',c);
   for(let i=0;i<18;i++){const d=document.createElement('i'),a=i*Math.PI/9,k=r*(i%2?1:.6);d.style.setProperty('--x',Math.cos(a)*k+'vh');d.style.setProperty('--y',Math.sin(a)*k*.9+'vh');e.appendChild(d)}
   layer.appendChild(e);setTimeout(()=>e.remove(),1600)}
@@ -163,5 +163,9 @@ function apply(th){
     if(move&&t.fireworks)timers.push(setInterval(firework,4200));
   }}
 document.addEventListener('click',e=>{const c=e.target.closest&&e.target.closest('.tchar');if(c)burst(c)});
-window.Theme={apply,burst,passBy:()=>{if(cur)passBy(pick(THEMES[cur.name].chars))},ideas:()=>cur?THEMES[cur.name].ideas:null,pic,all:THEMES};
+/* fireworks for `secs` seconds, whatever the theme */
+function celebrate(secs){if(!layer){layer=el('div','tdeco');layer.style.zIndex=7;document.body.appendChild(layer);
+    if(!document.querySelector('#themecss')){const s=document.createElement('style');s.id='themecss';s.textContent=css;document.head.appendChild(s)}}
+  const show=layer,up=()=>{const keep=layer;layer=layer||show;firework(true);layer=keep};up();const t=setInterval(up,450);setTimeout(()=>clearInterval(t),secs*1000)}
+window.Theme={celebrate,apply,burst,passBy:()=>{if(cur)passBy(pick(THEMES[cur.name].chars))},ideas:()=>cur?THEMES[cur.name].ideas:null,pic,all:THEMES};
 })();

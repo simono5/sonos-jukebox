@@ -3,7 +3,7 @@
 <meta name=theme-color content="#0d0f14"><meta name=apple-mobile-web-app-capable content=yes>
 <meta name=apple-mobile-web-app-status-bar-style content=black-translucent>
 <link rel=manifest href="/manifest.webmanifest"><link rel=icon href="/static/icon.svg"><link rel=apple-touch-icon href="/static/icon-180.png"><meta name=apple-mobile-web-app-title content=Jukebox>
-<title>Jukebox</title><link rel=stylesheet href="/static/style.css?v=4"></head><body>
+<title>Jukebox</title><link rel=stylesheet href="/static/style.css?v=5"></head><body>
 <div class=wrap>
   <div class=top>
     <div><h1><span id=logo>🎵</span> Jukebox</h1><p class=sub id=subtitle style="margin:0">{% if playlist_name %}Adding to <b>{{ playlist_name }}</b>{% endif %}</p></div>
@@ -13,12 +13,14 @@
 {% if needs_pin %}
   <form method=post action="/guest-pin" class="card pad" style="margin-top:16px">
     <label>Enter the party PIN to add songs</label>
+    {% if pin == 'wrong' %}<div class="msg err">That's not the right PIN. Try again.</div>{% elif pin == 'wait' %}<div class="msg err">Too many tries. Wait 10 minutes, or ask the host.</div>{% endif %}
     <div class=row><input name=pin inputmode=numeric autofocus><button>Go</button></div>
   </form>
 {% elif not ready %}
   <div class="card pad" style="margin-top:16px">The jukebox isn't set up yet. Check back soon.</div>
 {% else %}
   <div id=np></div>
+  <div id=fun class=fun style="display:none">{% for e in reactions %}<button class=ghost onclick="react(this)" aria-label="Send {{ e }} to the TV">{{ e }}</button>{% endfor %}<button class="ghost skip" id=skipbtn style="display:none" onclick="skipVote()"></button></div>
   {% if is_admin %}<div id=adminbar class="card pad" style="display:none">
     <div class=row style="justify-content:space-between;margin-bottom:8px"><small>🔐 Admin controls</small><a onclick="$('#amore').style.display=$('#amore').style.display?'':'none'" style="cursor:pointer"><small>More ▾</small></a></div>
     <div class=row style="justify-content:center;gap:8px">
@@ -48,7 +50,7 @@
     <div id=plist class=card><div class=skel></div><div class=skel></div></div>
   </div>
 {% endif %}
-<p style="margin-top:40px;text-align:center"><small>{% if is_admin %}<a href="/tv">Party screen</a> · {% endif %}<a href="/admin">Admin</a></small></p>
+<p style="margin-top:40px;text-align:center"><small>{% if not needs_pin %}<a href="/recap">What we've played</a> · {% endif %}{% if is_admin %}<a href="/tv">Party screen</a> · {% endif %}<a href="/admin">Admin</a></small></p>
 </div>
 
 <div class=sheet id=sheet><div class=box>
@@ -59,7 +61,7 @@
 <div id=toast class=toast></div>
 
 <script src="/static/report.js"></script>
-<script src="/static/themes.js?v=1"></script>
+<script src="/static/themes.js?v=2"></script>
 <script>Theme.apply({{ theme|tojson }})</script>
 <script>
 const IS_ADMIN = {{ 'true' if is_admin else 'false' }};
@@ -70,7 +72,8 @@ let myName = {{ name|tojson }};
 const $=s=>document.querySelector(s);
 const T={};let tid=0;
 let lastSearch=null, songState=null, Q=null, view='s', searchSeq=0, pendingAdd=null;
-const added=new Set();
+const added=new Map();  // uri -> when, so a song can be added again once it's been played
+const DEDICATIONS = {{ 'true' if dedications else 'false' }};
 function esc(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('show');clearTimeout(t._h);t._h=setTimeout(()=>t.classList.remove('show'),2600)}
 function fmt(s){s=Math.max(0,Math.floor(s||0));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')}
@@ -100,7 +103,7 @@ function addBtn(t){const id=++tid;T[id]=t;return `<span class=ab data-id=${id}>$
 function btnFor(id){const t=T[id],on=queued(t);
   if(on&&BLOCK_DUPES)return `<button class="added small" disabled>${on}</button>`;
   if(BLOCK_EXPLICIT&&t.explicit)return `<button class="ghost small" disabled>Explicit</button>`;
-  if(added.has(t.uri))return `<button class="added small" disabled>Added ✓</button>`;
+  if(Date.now()-(added.get(t.uri)||0)<15000)return `<button class="added small" disabled>Added ✓</button>`;
   return `<button class=small onclick="add(${id},this)">Add</button>`}
 function row(t,opts={}){
   const left=opts.num?`<div class=num>${t.number||''}</div>`:`<img src="${esc(t.image)}" alt="" loading=lazy>`;
@@ -178,8 +181,19 @@ if(f){
 async function add(id,b){const t=T[id];
   b.disabled=true;b.textContent='…';
   const d=await api('/api/add',{uri:t.uri,name:t.name,artists:t.artists,image:t.image,explicit:t.explicit});
-  if(d.ok){Theme.burst(b);added.add(t.uri);b.className='added small';b.textContent='Added ✓';toast(d.warning||('🎶 '+t.name+' is in the queue'));if(navigator.vibrate)navigator.vibrate(30);loadQueue()}
+  if(d.ok){Theme.burst(b);added.set(t.uri,Date.now());b.className='added small';b.textContent='Added ✓';toast(d.warning||('🎶 '+t.name+' is in the queue'));if(navigator.vibrate)navigator.vibrate(30);loadQueue()}
   else{b.disabled=false;b.textContent='Add';toast(d.error||'Something went wrong');loadQueue()}}
+async function dedicate(id){const t=T[id];const m=prompt('Say something to go with “'+t.name+'”. It shows on the TV when it plays.',t.msg||'');if(m===null)return;
+  const d=await api('/api/dedicate',{uri:t.uri,msg:m});toast(d.ok?(d.msg?'💬 Saved. Watch the TV when it plays!':'Message removed'):d.error||'Something went wrong');loadQueue()}
+let reactT=0;
+function react(b){const e=b.textContent;
+  const f=document.createElement('div');f.className='float';f.textContent=e;const r=b.getBoundingClientRect();f.style.left=r.left+r.width/2-14+'px';f.style.top=r.top-6+'px';document.body.appendChild(f);setTimeout(()=>f.remove(),1300);
+  if(navigator.vibrate)navigator.vibrate(12);
+  api('/api/react',{e}).then(d=>{if(d.error&&Date.now()-reactT>3000){reactT=Date.now();toast(d.error)}}).catch(()=>{})}
+async function skipVote(){const b=$('#skipbtn');b.disabled=true;const d=await api('/api/skip',{uri:Q.now.uri});b.disabled=false;
+  if(d.error)toast(d.error);else if(d.skipped)toast('⏭ Skipped!');else{Q.now&&(Q.skip=d.skip);renderFun()}setTimeout(loadQueue,d.skipped?900:0)}
+function renderFun(){const f=$('#fun');if(!f)return;const on=Q&&Q.party&&Q.now&&Q.now.title;f.style.display=on?'':'none';
+  const s=on&&Q.skip,b=$('#skipbtn');b.style.display=s?'':'none';if(s){b.textContent=`⏭ Skip ${s.have}/${s.need}`;b.classList.toggle('on',s.mine)}}
 async function removeMine(id,b){const t=T[id];if(!confirm('Remove “'+t.name+'”?'))return;
   b.disabled=true;
   const d=await api('/api/remove',{uri:t.uri});if(d.ok){added.delete(t.uri);toast('Removed '+t.name);loadQueue()}else{b.disabled=false;toast(d.error||'Something went wrong')}}
@@ -196,7 +210,7 @@ function qRow(t,i,party){const id=++tid;T[id]=t;
   if(party)btns+=`<button class="vote${t.voted?' on':''}" onclick="vote(${id},this)">👍 ${t.votes||''}</button>`;
   if(t.mine)btns+=`<button class="danger small" onclick="removeMine(${id},this)" title="Remove">✕</button>`;
   const by=t.by?`<span class=by>${esc(t.by)}</span> · `:(t.mine?'<span class=tag>You</span>':'');
-  return `<div class="track${t.mine?' mine':''}"><div class=num>${i+1}</div><img src="${esc(t.image)}" alt="" loading=lazy><div class=meta><div class=t>${esc(t.name)}</div><div class=a>${by}${esc(t.artists)}</div></div><div class=actions>${btns}</div></div>`}
+  return `<div class="track${t.mine?' mine':''}"><div class=num>${i+1}</div><img src="${esc(t.image)}" alt="" loading=lazy><div class=meta><div class=t>${esc(t.name)}</div><div class=a>${by}${esc(t.artists)}</div>${t.msg?`<div class=dmsg>“${esc(t.msg)}”</div>`:''}${t.mine&&DEDICATIONS&&party?`<a class=ded onclick="dedicate(${id})">💬 ${t.msg?'Change message':'Add a message'}</a>`:''}</div><div class=actions>${btns}</div></div>`}
 let npBase=null;
 function renderAdmin(){const a=$('#adminbar');if(!a)return;
   if(!Q||!Q.party||!Q.now){a.style.display='none';return}a.style.display='';
@@ -208,12 +222,12 @@ async function ctl(action,value){const d=await api('/admin/api/control',{action,
   setTimeout(loadQueue,800)}
 async function restartApp(){if(!confirm('Restart the jukebox app? It takes about 10 seconds and nothing is lost.'))return;
   await api('/admin/api/restart',{});toast('Restarting… back in a few seconds');setTimeout(()=>location.reload(),9000)}
-function renderNow(){const el=$('#np');if(!el)return;renderAdmin();
+function renderNow(){const el=$('#np');if(!el)return;renderAdmin();renderFun();
   if(!Q||!Q.party||!Q.now||!Q.now.title){el.innerHTML='';return}
   const n=Q.now;npBase={pos:n.position,dur:n.duration,at:Date.now(),playing:n.playing};
   el.innerHTML=`<div class="np${n.playing?'':' paused'}"><div class=bg style="background-image:url('${esc(n.image)}')"></div>
    <img src="${esc(n.image)}" alt=""><div class=meta><div class=lbl><span class=eq><b></b><b></b><b></b></span>${n.playing?'Now playing':'Paused'}</div>
-   <div class=t>${esc(n.title)}</div><div class=a>${esc(n.artist)}${n.by?' · added by <span class=by>'+esc(n.by)+'</span>':''}</div>
+   <div class=t>${esc(n.title)}</div><div class=a>${esc(n.artist)}${n.by?' · added by <span class=by>'+esc(n.by)+'</span>':''}</div>${n.msg?`<div class=dmsg>“${esc(n.msg)}”</div>`:''}
    <div class=bar><i id=npbar></i></div></div></div>`;tick()}
 function tick(){const b=$('#npbar');if(!b||!npBase||!npBase.dur)return;
   const p=npBase.pos+(npBase.playing?(Date.now()-npBase.at)/1000:0);b.style.width=Math.min(100,100*p/npBase.dur)+'%'}
@@ -221,7 +235,7 @@ setInterval(tick,1000);
 let qSig;
 function renderQueue(force){const el=$('#plist');if(!el||!Q)return;
   // skip the redraw when nothing changed, so the list doesn't flicker
-  const sig=JSON.stringify([Q.error,Q.party,(Q.upcoming||Q.tracks||[]).map(t=>[t.uri,t.votes,t.voted,t.mine,t.by])]);
+  const sig=JSON.stringify([Q.error,Q.party,(Q.upcoming||Q.tracks||[]).map(t=>[t.uri,t.votes,t.voted,t.mine,t.by,t.msg])]);
   if(!force&&sig===qSig&&el.querySelector('.track,.empty'))return;qSig=sig;
   if(Q.error){el.innerHTML=`<div class=empty>${esc(Q.error)}</div>`;return}
   if(Q.party){
@@ -234,9 +248,12 @@ function renderQueue(force){const el=$('#plist');if(!el||!Q)return;
     el.innerHTML=Q.tracks.length?Q.tracks.map((t,i)=>qRow(t,i,false)).join(''):'<div class=empty>Nothing yet. Be the first!</div>';
   }}
 let alertT;
-async function loadQueue(){if(!$('#plist'))return;Q=await api('/api/queue');if(Q.theme)Theme.apply(Q.theme);renderNow();renderSoon();
+let missed=0;
+async function loadQueue(){if(!$('#plist'))return;let n;try{n=await api('/api/queue')}catch(e){return}
+  if(n.error&&Q&&!Q.error&&++missed<8)return;  // a blip: keep showing what we had
+  if(!n.error)missed=0;Q=n;if(Q.theme)Theme.apply(Q.theme);renderNow();renderSoon();
   if(Q.alert&&Q.alert.t!==alertT){if(alertT!==undefined)toast(Q.alert.msg);alertT=Q.alert.t}else if(!Q.alert&&alertT===undefined)alertT=null;
-  if(view==='p'||!$('#pcount').textContent)renderQueue();else if(Q.party)$('#pcount').textContent=Q.upcoming_total?`(${Q.upcoming_total})`:'';else $('#pcount').textContent=Q.tracks&&Q.tracks.length?`(${Q.tracks.length})`:''}
+  if(view==='p'||!$('#pcount').textContent)renderQueue();else if(Q.party)$('#pcount').textContent=Q.upcoming_total?`(${Q.upcoming_total})`:'';else if(!Q.error)$('#pcount').textContent=Q.tracks&&Q.tracks.length?`(${Q.tracks.length})`:''}
 
 if($('#plist')){renderHello();renderAsk('');loadQueue();setInterval(()=>{if(!document.hidden)loadQueue()},5000);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)loadQueue()})}

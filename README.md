@@ -75,6 +75,15 @@ To use several speakers, group them in the Sonos app first, then choose any spea
 - **If you want to play something else yourself,** turn off the party lock in Settings, or press **Stop party mode**.
 - **Your data stays at home.** Everything is stored in the `/data` folder on your own server. Nothing is sent anywhere except Spotify, using your own developer app.
 
+## Party extras
+
+- **Reactions:** guests tap an emoji and it floats up the TV screen.
+- **Dedications:** add a few words to your own song, and they show on the TV when it plays.
+- **Skip votes:** let guests skip a song when enough of them agree. Off until you set how many it takes.
+- **Party recap:** what was played, who was DJ of the night and the crowd favourite. The host can save it all as a Spotify playlist.
+- **Auto DJ:** with Claude switched on, it adds a song that suits your mood whenever the queue is about to run out.
+- **New Year's Eve:** the party screen counts down to midnight, with fireworks. Try it with *Rehearse midnight* on the admin page.
+
 ## Seasonal looks
 
 The jukebox and the TV screen can dress up for New Year, Valentine's Day, Pancake Day, St Patrick's Day, Easter, bank holidays, Halloween, Bonfire Night, Christmas and birthdays, with their own colours, characters and decorations. **Automatic** follows the UK calendar, or pick one on the admin page. You can add your own greeting and switch the movement off.
@@ -94,3 +103,7 @@ Open **Log** at the top of the admin page. It shows the errors people were shown
 | `PORT` | `8185` | Web port (host networking) |
 | `MARKET` | `GB` | Country for Spotify search results |
 | `ADMIN_PIN` | *(none)* | Optional: fix the admin PIN instead of choosing it on the page |
+
+## For developers
+
+`pip install -r requirements.txt pytest`, then `python -m pytest tests`. The tests use stand-ins for Sonos, Spotify and Claude, so they need no accounts or speakers.
