@@ -117,8 +117,9 @@ function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('show');cl
 function showNow(n){if(!n)return;window._playing=n.playing;$('#nptitle').textContent=n.title||'Nothing playing';$('#npartist').textContent=n.artist||'';
   $('#npimg').src=n.art||n.image||'';$('#pp').textContent=n.playing?'⏸':'▶';if(document.activeElement!==$('#vol')){$('#vol').value=n.volume;$('#volv').textContent=n.volume}}
 async function ctl(action,value){const r=await fetch('/admin/api/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,value})});
+  if(r.status===403){location.href='/admin/login';return}
   const d=await r.json();if(d.error)toast(d.error);else{showNow(d.now);setTimeout(poll,1500)}}
 async function poll(){if(!$('#npbox'))return;try{const d=await (await fetch('/api/queue')).json();
-  if(d.party&&d.now)showNow(d.now);else{const r=await fetch('/admin/api/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'status'})});const x=await r.json();if(x.now)showNow(x.now)}}catch(e){}}
+  if(d.party&&d.now)showNow(d.now);else{const r=await fetch('/admin/api/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'status'})});if(r.status===403){location.href='/admin/login';return}const x=await r.json();if(x.now)showNow(x.now)}}catch(e){}}
 if($('#npbox')){poll();setInterval(poll,6000)}
 </script></body></html>

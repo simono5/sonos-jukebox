@@ -75,7 +75,7 @@ import jukebox_log
 import sonos_ctl as sonos
 from jukebox_log import clean, log
 
-VERSION = "1.2"
+VERSION = "1.2.1"
 
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
 PORT = int(os.environ.get("PORT", 8185))
@@ -193,11 +193,16 @@ def log_response(resp):
         problem = g.get("problem")
         if not problem and code >= 400 and resp.is_json:
             problem = (resp.get_json(silent=True) or {}).get("error")
-        if problem or (code >= 400 and code != 404):
+        # an open admin page asks "what's playing?" by itself: that isn't someone pressing a button
+        body = request.get_json(silent=True) if path == "/admin/api/control" else None
+        auto = isinstance(body, dict) and body.get("action") == "status"
+        if auto and code == 403:
+            pass  # a logged-out admin page left open somewhere
+        elif problem or (code >= 400 and code != 404):
             # 4xx to a guest is the app saying no (limit reached, already queued); the rest are problems
             level = logging.INFO if 400 <= code < 500 and not path.startswith("/admin") else logging.WARNING
             log.log(level, "%s %s -> %s, told %s: %s", request.method, path, code, who(), problem or resp.status,
-                    extra={"every": request.method == "POST"})  # button presses are all kept; page refreshes repeat
+                    extra={"every": request.method == "POST" and not auto})  # button presses are all kept; page refreshes repeat
         took = time.time() - g.get("t0", time.time())
         if took > 5:
             log.info("slow: %s %s took %.1f seconds", request.method, path, took)
