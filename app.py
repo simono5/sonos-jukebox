@@ -721,17 +721,6 @@ def api_add():
                 # the music had run out: start playing the song that was just added
                 sonos.reclaim(ip, int(pos) - 1)
                 LOCK["pos"] = int(pos)
-            elif pos and LOCK["loop_t"]:
-                # the playlist is going round again: new songs jump ahead of the
-                # repeats, queued behind any other new songs added since
-                new_idx, cur = int(pos) - 1, np["queue_pos"] - 1
-                items = sonos.queue(ip, around=np["queue_pos"])["items"]
-                fresh = sum(1 for i in items
-                            if cur < i["index"] != new_idx and i["track_id"]
-                            and META.get(f"spotify:track:{i['track_id']}", {}).get("t", 0) >= LOCK["loop_t"])
-                target = cur + 1 + fresh
-                if new_idx > target:
-                    sonos.move(ip, new_idx, target)
         except Exception as e:
             app.logger.warning("sonos add: %s", e)
             warning = "Added to the playlist, but the speaker didn't answer."
