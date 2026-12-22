@@ -1070,15 +1070,23 @@ def admin_control():
     body = request.json or {}
     try:
         ip = CFG["room_ip"]
-        if body.get("action") in ("play", "pause") and party_on() and \
-                not sonos.media_uri(ip).startswith("x-rincon-queue:"):
-            # the TV (or something else) is on: Play switches the room back to the party
-            if body.get("action") == "play":
-                if start_volume():  # TV volume is usually set much higher than music needs
-                    sonos.lower_volume(ip, start_volume())
-                secs, _ = LOCK.get("elapsed", (0, 0))
-                sonos.reclaim(ip, LOCK["pos"] - 1, int(secs))
-            return jsonify(ok=True, now=party_state(None)["now"])
+        action = body.get("action")
+        if action in ("play", "pause", "next", "previous", "seek"):
+            uri = sonos.media_uri(ip)
+            if party_on() and not uri.startswith("x-rincon-queue:"):
+                # the TV (or something else) is on: Play or a skip switches the room back to the party
+                if action in ("play", "next", "previous"):
+                    if start_volume():  # TV volume is usually set much higher than music needs
+                        sonos.lower_volume(ip, start_volume())
+                    index, secs = LOCK["pos"] - 1, int(LOCK.get("elapsed", (0, 0))[0])
+                    if action != "play":
+                        size = max(1, sonos.queue(ip)["size"])
+                        index, secs = (index + (1 if action == "next" else -1)) % size, 0
+                    sonos.reclaim(ip, index, secs)
+                return jsonify(ok=True, now=party_state(None)["now"])
+            if uri.startswith("x-sonos-htastream:"):
+                # no party on: the TV input can't be paused or skipped
+                return jsonify(error=f"{CFG['room_name']} is playing the TV. Start the party to switch it to music."), 409
         if body.get("action") == "play" and party_on() and sonos.now_playing(ip)["state"] == "STOPPED":
             # the queue ran out: carry on after the last song that played, not from the top
             size = sonos.queue(ip)["size"]

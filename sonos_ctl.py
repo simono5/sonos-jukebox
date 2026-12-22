@@ -170,8 +170,12 @@ def start_party(ip, playlist_id, volume=None):
             c.group.volume = max(1, min(100, int(volume)))  # set before the music starts
         c.clear_queue()
         ShareLinkPlugin(c).add_share_link_to_queue(f"spotify:playlist:{playlist_id}")
-        c.play_mode = "REPEAT_ALL"  # never go silent: start the queue again when it runs out
+        # Switch to the queue first: a speaker on TV sound refuses a play mode (UPnP error 712)
         c.play_from_queue(0)
+        try:
+            c.play_mode = "REPEAT_ALL"  # never go silent: start the queue again when it runs out
+        except Exception:
+            pass  # the music is playing; the watchdog sets this again within a few seconds
         invalidate()
 
 
