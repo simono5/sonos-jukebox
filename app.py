@@ -528,6 +528,73 @@ def _fetch_playlist(pid):
     return out
 
 
+# ---------- songs still to be saved to the playlist ----------
+# When Spotify won't take playlist changes, songs still play. They wait here, on disk, until it will.
+PENDING_PATH = os.path.join(DATA_DIR, "pending.json")
+pending_lock = threading.Lock()
+try:
+    with open(PENDING_PATH) as _f:
+        PENDING = [p for p in json.load(_f) if p.get("uri") and p.get("playlist")]
+except (OSError, ValueError, AttributeError, TypeError):
+    PENDING = []  # [{"uri", "playlist"}], oldest first
+
+
+def save_later(uri):
+    with pending_lock:
+        item = {"uri": uri, "playlist": CFG["playlist_id"]}
+        if item not in PENDING:
+            PENDING.append(item)
+            save_json(PENDING_PATH, PENDING)
+
+
+def forget_pending(uri=None):
+    """Drop one song (or all of them) for the current playlist. True if there was anything to drop."""
+    with pending_lock:
+        keep = [p for p in PENDING if p["playlist"] != CFG["playlist_id"] or (uri and p["uri"] != uri)]
+        changed = len(keep) != len(PENDING)
+        if changed:
+            PENDING[:] = keep
+            save_json(PENDING_PATH, PENDING)
+        return changed
+
+
+def save_pending():
+    """Save the waiting songs, one playlist at a time. Called every 30 seconds."""
+    with pending_lock:  # held throughout, so a song can't be removed halfway through being saved
+        if not PENDING or spotify_busy("playlist") or not CFG["refresh_token"]:
+            return
+        pid = PENDING[0]["playlist"]
+        batch = [p for p in PENDING if p["playlist"] == pid][:50]
+        there = _fetch_playlist(pid)
+        if there is None and spotify_busy("playlist"):
+            return
+        have = {t["uri"] for t in there or []}
+        uris = [p["uri"] for p in batch if p["uri"] not in have]
+        if uris:
+            r = sp("POST", f"/playlists/{pid}/items", json={"uris": uris})
+            if r.status_code == 429 or r.status_code >= 500 or r.status_code == 401:
+                return  # try again later
+            if r.status_code not in (200, 201):
+                log.warning("gave up saving %d waiting songs to the playlist (%s)", len(uris), r.status_code)
+            else:
+                log.info("saved %d waiting songs to the playlist", len(uris))
+        PENDING[:] = [p for p in PENDING if p not in batch]
+        save_json(PENDING_PATH, PENDING)
+        playlist_changed()
+
+
+def pending_worker():
+    while True:
+        time.sleep(30)
+        try:
+            save_pending()
+        except Exception as e:
+            log.warning("saving waiting songs: %s", e)
+
+
+threading.Thread(target=pending_worker, daemon=True).start()
+
+
 def is_explicit(uri, claimed):
     """Check with Spotify when we can; fall back to what the page told us."""
     tid = uri.split(":")[-1]
@@ -1002,7 +1069,7 @@ def api_add():
     if not saved and not (r.status_code == 429 and party_on()):
         return jsonify(error=busy_message("playlist") if r.status_code == 429 else f"Couldn't add it ({r.status_code})."), 502
     if not saved:  # the speaker has its own line to Spotify, so the party carries on
-        warning = "It's in the queue, but Spotify is busy so it isn't saved to the playlist."
+        warning = "It's in the queue. Spotify is busy, so it'll be saved to the playlist later."
     if party_on():
         try:
             ip = CFG["room_ip"]
@@ -1017,6 +1084,8 @@ def api_add():
             if not saved:
                 return jsonify(error="Couldn't add it: Spotify is busy and the speaker didn't answer."), 502
             warning = "Added to the playlist, but the speaker didn't answer."
+    if not saved:
+        save_later(uri)
 
     stamps.append(now)
     recent_adds[ip] = stamps
@@ -1030,7 +1099,11 @@ def api_add():
 
 
 def remove_everywhere(uri):
-    r = sp("DELETE", f"/playlists/{CFG['playlist_id']}/items", json={"items": [{"uri": uri}]})
+    if forget_pending(uri):  # it never got as far as the playlist
+        r = requests.Response()
+        r.status_code = 200
+    else:
+        r = sp("DELETE", f"/playlists/{CFG['playlist_id']}/items", json={"items": [{"uri": uri}]})
     playlist_changed()
     if party_on():
         try:
@@ -1313,6 +1386,7 @@ def admin_clear():
             save_meta()
     if r.status_code not in (200, 201):
         return oops(f"Couldn't empty it ({r.status_code}).")
+    forget_pending()
     log.info("playlist emptied by %s", who())
     return redirect(url_for("admin", msg="Playlist emptied."))
 
