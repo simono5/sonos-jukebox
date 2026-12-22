@@ -80,7 +80,7 @@ import party
 import sonos_ctl as sonos
 from jukebox_log import clean, log
 
-VERSION = "1.7.1"
+VERSION = "1.8"
 
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
 PORT = int(os.environ.get("PORT", 8185))
@@ -132,6 +132,7 @@ DEFAULTS = {
     "theme_message": "",
     "admin_ver": 1,  # goes up when the admin PIN changes, which logs other devices out
     "dedications": True,
+    "comment_secs": 20,  # how long a comment bounces round the TV before it settles in the corner
     "skip_votes": 0,
     "autodj": False,
     "autodj_mood": "",
@@ -1314,7 +1315,7 @@ def api_queue():  # read-only, so the TV screen works even with a guest PIN
     me = guest_id()
     if party_on():
         try:
-            return jsonify(dict(party_state(me), theme=theme_now()))
+            return jsonify(dict(party_state(me), theme=theme_now(), comment_secs=CFG["comment_secs"]))
         except Exception as e:  # speaker asleep / unreachable: the pages keep showing what they had
             log.warning("sonos: %s", e)
             return jsonify(error=f"Can't reach the {CFG['room_name']} speaker just now.", speaker=True), 503
@@ -1871,6 +1872,11 @@ def admin_settings():
     except ValueError:
         pass
     try:
+        if "comment_secs" in request.form:
+            CFG["comment_secs"] = max(0, min(300, int(request.form["comment_secs"] or 0)))
+    except ValueError:
+        pass
+    try:
         CFG["max_volume"] = max(0, min(100, int(request.form.get("max_volume") or 0)))
     except ValueError:
         pass
@@ -1929,18 +1935,35 @@ def admin_remove():
 @app.post("/admin/clear")
 @admin_required
 def admin_clear():
-    r = sp("PUT", f"/playlists/{CFG['playlist_id']}/items", json={"uris": []})
+    """Empty the saved playlist and, during a party, the speaker's queue as well, so "clear" means clear."""
+    try:
+        status = sp("PUT", f"/playlists/{CFG['playlist_id']}/items", json={"uris": []}).status_code
+    except (SpotifyBusy, NotConnected, requests.RequestException):
+        status = 503
+    saved_gone, queue_gone = status in (200, 201), True
     playlist_changed()
     recent_adds.clear()
-    if r.status_code in (200, 201):
+    forget_pending()
+    if party_on():
+        try:
+            with sonos.busy_lock:
+                sonos.clear(CFG["room_ip"])
+            LOCK.update(pos=1, elapsed=(0, 0), size=0)
+            SKIP.update(uri=None, gids=set())
+        except Exception as e:
+            queue_gone = False
+            log.warning("clearing the queue in %s failed: %s", CFG["room_name"], e)
+    if saved_gone and queue_gone:
         with meta_lock:
             META.clear()
             save_meta()
-    if r.status_code not in (200, 201):
-        return oops(f"Couldn't empty it ({r.status_code}).")
-    forget_pending()
-    log.info("playlist emptied by %s", who())
-    return redirect(url_for("admin", msg="Playlist emptied."))
+    log.info("clear all songs by %s: playlist %s, queue %s", who(), "emptied" if saved_gone else f"failed ({status})",
+             "untouched, no party on" if not party_on() else "emptied" if queue_gone else "failed")
+    if not saved_gone:
+        return oops(("Up next is clear, but " if party_on() and queue_gone else "") + f"Spotify wouldn't empty the saved playlist ({status}). Try again in a few minutes.")
+    if not queue_gone:
+        return oops(f"The saved playlist is empty, but the {CFG['room_name']} speaker didn't clear its queue. Try again.")
+    return redirect(url_for("admin", msg="All songs cleared. The music starts again when someone adds a song." if party_on() else "All songs cleared."))
 
 
 @app.post("/admin/disconnect")

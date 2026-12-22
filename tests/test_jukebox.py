@@ -513,3 +513,41 @@ def test_admin_page_copes_with_awkward_names(w):
         w.app.CFG["party_on"] = on
         page = w.host.get("/admin").get_data(as_text=True)
         assert "Dad\\u0027s" in page and "Roll </script>" not in page
+
+
+def test_clear_all_songs_empties_the_queue_and_the_playlist(w):
+    w.start(T[0], T[1])
+    assert "cleared" in w.host.post("/admin/clear").location
+    assert w.titles() == [] and w.phone().get("/api/queue").get_json()["upcoming"] == []
+    assert w.add(w.phone(), T[2]).get_json()["ok"]  # and the next song starts the music
+    assert w.titles() == ["Take On Me"] and w.speaker.state == "PLAYING"
+
+
+def test_clear_leaves_the_speaker_alone_when_no_party_is_on(w):
+    w.start(T[0], T[1])
+    w.host.post("/admin/party/stop")
+    w.host.post("/admin/clear")
+    assert len(w.titles()) == 2
+
+
+def test_clear_does_not_touch_the_tv(w):
+    w.start(T[0])
+    w.speaker.source = "x-sonos-htastream:X:spdif"
+    w.host.post("/admin/clear")
+    assert w.titles() == [] and w.speaker.tv
+
+
+def test_clear_says_so_when_spotify_wont(w):
+    w.start(T[0])
+    w.spotify.blocked.add("playlist")
+    assert "wouldn" in w.host.post("/admin/clear").location and w.titles() == []
+
+
+def test_comment_time_is_set_by_the_host(w):
+    for sent, kept in (("45", 45), ("0", 0), ("9999", 300), ("abc", 300)):
+        w.host.post("/admin/settings", data={"comment_secs": sent})
+        assert w.app.CFG["comment_secs"] == kept
+    w.host.post("/admin/settings", data={"skip_votes": "1"})
+    assert w.app.CFG["comment_secs"] == 300
+    w.start(T[0])
+    assert w.phone().get("/api/queue").get_json()["comment_secs"] == 300

@@ -17,13 +17,14 @@ function tick(){if(!base||!base.dur)return;const p=Math.min(base.dur,base.pos+(b
   if(base.playing&&coming&&base.dur-p<14&&base.dur-p>4&&told!==lastTrack){told=lastTrack;say(`Coming up: <b>${title(coming.name)}</b>${coming.by?' for '+esc(coming.by):''}`)}}
 setInterval(tick,1000);
 
-/* a guest's comment: centre stage, then bouncing round the screen until the song ends */
-let bub=null,bubKey='',trialT=0;
+/* a guest's comment: centre stage, then bouncing and shrinking, then parked bottom right until the song ends.
+   Up next gives up a couple of rows to make room for it */
+let bubSecs=20,bub=null,bubKey='',trialT=0;
 function message(key,text,by,on=true){if(trialT)return;if(key===bubKey){if(bub)bub.speed=on?1:.12;return}
   bubKey=key;if(bub){bub.stop();bub=null}if(!key)return;show(text,by)}
-function show(text,by){bub=new Bubble($('#bubbles'),{still:!Theme.moving(),art:lastArt,corner:()=>Theme.celebrate(5)});bub.set(text,by);bub.reveal()}
-function trial(t){if(!t||t.t===trialT)return;clearTimeout(window._tt);trialT=t.t;if(bub)bub.stop();show(t.msg,t.by);
-  window._tt=setTimeout(()=>{trialT=0;if(bub)bub.stop();bub=null;bubKey='';load()},30000)}
+function show(text,by){bub=new Bubble($('#bubbles'),{still:!Theme.moving(),art:lastArt,scale:.72,bounce:bubSecs,slot:(W,H)=>({right:W*.955,bottom:H*.965,w:W*.385,h:H*.175}),corner:()=>Theme.celebrate(5)});bub.set(text,by);bub.reveal()}
+function trial(t){if(!t||t.t===trialT)return;clearTimeout(window._tt);trialT=t.t;if(bub)bub.stop();show(t.msg,t.by);load();
+  window._tt=setTimeout(()=>{trialT=0;if(bub)bub.stop();bub=null;bubKey='';load()},(bubSecs+65)*1000)}
 let lastTrial=null;
 
 function tally(emoji){const box=$('#tally');if(!box)return;const list=Object.entries(emoji||{}).sort((a,b)=>b[1]-a[1]).slice(0,5),was=box._was||{};
@@ -31,7 +32,7 @@ function tally(emoji){const box=$('#tally');if(!box)return;const list=Object.ent
   box.innerHTML=list.map(([e,n])=>`<span class="${n>(was[e]||0)?'pop':''}">${esc(e)} ${n}</span>`).join('');box._was=Object.fromEntries(list)}
 async function load(){let d;try{d=await (await fetch('/api/queue')).json()}catch(e){return}
   if(d.error&&lastTrack)return;  // a blip: leave the screen as it is
-  if(d.theme)Theme.apply(d.theme);
+  if(d.theme)Theme.apply(d.theme);if(d.comment_secs!=null)bubSecs=d.comment_secs;
   let ups=[];
   if(d.party&&d.now&&d.now.title){const n=d.now,key=n.title+'|'+n.artist;
     base={pos:n.position,dur:n.duration,at:Date.now(),playing:n.playing};
@@ -48,7 +49,7 @@ async function load(){let d;try{d=await (await fetch('/api/queue')).json()}catch
   const S=$('#side').classList,wasQuiet=S.contains('quiet');S.toggle('quiet',ups.length<3);S.toggle('nobody',!ups.length);
   const ask=ups.length?'Scan to add songs and 👍 bump them up':'The next song is yours.<br>Scan to pick it';if($('#ask')._t!==ask){$('#ask')._t=ask;$('#ask').innerHTML=ask}
   // only redraw "Up next" when it actually changes. Rows slide to their new places
-  const top=ups.slice(0,document.querySelector('.tgreet')?5:6),sig=JSON.stringify([top.map(t=>[t.uri,t.by]),ups.map(t=>t.votes)]);
+  const top=ups.slice(0,(document.querySelector('.tgreet')?5:6)-(bub?2:0)),sig=JSON.stringify([top.map(t=>[t.uri,t.by]),ups.map(t=>t.votes)]);
   if(sig!==window._upSig){const was=window._votes||{},bumped=window._upSig===undefined?null:ups.find(t=>t.votes>(was[t.uri]??1e9));window._votes=Object.fromEntries(ups.map(t=>[t.uri,t.votes||0]));window._upSig=sig;
     if(bumped)say(`👍 <b>${title(bumped.name)}</b> just got bumped!`);const keys=keyed(top);
     glide($('#up'),()=>{$('#up').innerHTML=top.map((t,i)=>`<div class="q${bumped&&bumped.uri===t.uri?' up':''}" data-k="${esc(keys[i])}"><div class=n>${i+1}</div>${cover(t.image)}<div class=m><div class=t>${title(t.name)}</div><div class=a>${t.by?'<b>'+esc(t.by)+'</b> · ':''}${esc(t.artists)}</div></div>${t.votes?`<div class=v>👍 ${t.votes}</div>`:''}</div>`).join('')})}

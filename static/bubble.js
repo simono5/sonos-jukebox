@@ -65,8 +65,9 @@ function coverColour(url){return seen[url]||(seen[url]=new Promise(done=>{const 
       let h=M===r?(q-b)/d%6:M===q?(b-r)/d+2:(r-q)/d+4;h=(h*60+360)%360;const k=Math.floor(h/15),w=Math.sqrt(d);bin[k]+=w;all+=w;X[k]+=Math.cos(h*Math.PI/180)*w;Y[k]+=Math.sin(h*Math.PI/180)*w}
     if(all<18)return done(null);const near=(a,k)=>a[(k+23)%24]+a[k]+a[(k+1)%24],sum=bin.map((v,k)=>near(bin,k)),k=sum.indexOf(Math.max(...sum));done([Math.round((Math.atan2(near(Y,k),near(X,k))*180/Math.PI+360)%360),Math.min(62,Math.round(30+all/576*70))])}catch(e){done(null)}};im.src=/^https:\/\/[\w.-]+\.scdn\.co\//.test(url)?'/art?u='+encodeURIComponent(url):url}))}  // by way of the jukebox: a page may only read pixels from its own server
 class Bubble{
-  /* box: the screen it lives in. opts.still: no movement. opts.art: the cover behind it. opts.corner: called when it hits a corner dead on */
-  constructor(box,opts={}){this.box=box;this.o=opts;this.live=true;this.want=this.rate=1;this.c=0;
+  /* box: the screen it lives in. opts.still: no movement. opts.art: the cover behind it. opts.corner: called when it hits a corner dead on.
+     opts.bounce: seconds to bounce, shrinking on the way, before it parks in opts.slot. No slot: it bounces for ever. opts.scale: text size */
+  constructor(box,opts={}){this.box=box;this.o=opts;this.live=true;this.want=this.rate=1;this.c=0;this.k=1;
     if(!document.getElementById('bubcss')){const s=document.createElement('style');s.id='bubcss';s.textContent=CSS;document.head.appendChild(s)}
     this.dim=document.createElement('div');this.dim.className='bdim';this.el=document.createElement('div');this.el.className='bub';
     this.el.innerHTML='<div class=in><div class=sq><div class=top></div><div class=card><div class=clip><svg class=fr></svg></div><svg class=ov></svg><div class=lts></div><span class=tx></span><div class=by></div></div></div></div>';box.append(this.dim,this.el);
@@ -74,7 +75,7 @@ class Bubble{
     this.onlook=()=>{this.dress();this.fit()};addEventListener('themechange',this.onlook);if(!opts.still){this.el.classList.add('go');this.tw=setInterval(()=>this.el.classList.toggle('tw'),850)}this.dress();this.tint(opts.art);
     if(window.ResizeObserver){this.ro=new ResizeObserver(()=>{if(this.box.clientWidth!==this.W||this.box.clientHeight!==this.H)this.fit()});this.ro.observe(box)}}
   /* a new size, look or text: carry on from the same place */
-  fit(){const [x,y]=this.here(),old=this.run;this.size();if(!this.vx)return;this.run=null;this.x=x;this.y=y;this.leg();if(old)old.cancel()}
+  fit(){const [x,y]=this.here(),old=this.run;this.size();if(this.parked)return this.park(true);if(!this.vx)return;this.run=null;this.x=x;this.y=y;this.leg();if(old)old.cancel()}
   /* put on the current look */
   dress(){const t=this.t0=look(),kind=t.line[0],L=this.el.classList;this.cap=CAPS[t.name];this.cols=t.line.slice(1);
     L.toggle('capped',!!this.cap);L.toggle('lit',kind==='lights');L.toggle('bunt',kind==='bunting'&&!this.cap);this.kind=kind;
@@ -88,40 +89,50 @@ class Bubble{
   set(text,by){this.el.querySelector('.tx').textContent=text;const b=this.el.querySelector('.by');b.textContent='';
     if(by){b.append('from ');const n=document.createElement('b');n.textContent=by;b.append(n)}
     this.len=[...text].length;this.fit()}
-  size(){const W=this.box.clientWidth,H=this.box.clientHeight,n=this.len||1,u=H*(n<=18?.074:n<=40?.06:.05);
+  size(){const W=this.box.clientWidth,H=this.box.clientHeight,n=this.len||1,u=H*(n<=18?.074:n<=40?.06:.05)*(this.o.scale||1);
     this.el.style.fontSize=u+'px';this.el.style.width='max-content';this.el.style.maxWidth=W*(n<=40?.44:.48)+'px';
     const w=this.card.offsetWidth,h=this.card.offsetHeight,fr=this.el.querySelector('.fr'),ov=this.el.querySelector('.ov'),k=this.cap&&this.cap[0];
     fr.innerHTML=k==='drip'?cap(this.cap,w,u):this.kind==='bunting'&&!k?bunting(this.cols,w,u):'';ov.innerHTML=k&&k!=='drip'?cap(this.cap,w,u):'';
     this.el.querySelector('.lts').innerHTML=this.kind==='lights'?lights(this.cols,w,h,u,!!k):'';
     for(const s of [fr,ov]){s.style.left=s.style.top=0;s.setAttribute('width',w);s.setAttribute('height',h)}
-    this.W=W;this.H=H;this.w=this.el.offsetWidth;this.h=this.el.offsetHeight+u*.5}
+    this.W=W;this.H=H;this.w=this.el.offsetWidth;this.h=this.el.offsetHeight+u*.5;
+    const s=this.o.slot&&this.o.slot(W,H);this.end=s?Math.min(.85,s.w/this.w,s.h/this.h):1}
+  scale(k){this.k=k;this.inner.style.transform=k===1?'':`scale(${k.toFixed(3)})`}
+  /* how far in from its full-size box the shrunken card really starts */
+  inset(){return [this.w*(1-this.k)/2,this.el.offsetHeight*(1-this.k)/2]}
+  /* glide to the corner and stay there */
+  park(now){const from=this.here(),s=this.o.slot(this.W,this.H),old=this.run;this.run=null;this.vx=this.vy=0;this.parked=true;this.scale(this.end);
+    const [ix,iy]=this.inset(),x=s.right-this.w+ix,y=s.bottom-this.h+iy+(this.h-this.el.offsetHeight)*(1-this.k),r=this.tilt||0;this.at(x,y);if(old)old.cancel();
+    if(!now&&this.el.animate)this.el.animate([{transform:`translate3d(${from[0].toFixed(1)}px,${from[1].toFixed(1)}px,0) rotate(${r}deg)`},{transform:this.el.style.transform}],{duration:1500,easing:'cubic-bezier(.45,0,.2,1)'})}
   at(x,y,r=0){this.x=x;this.y=y;this.el.style.transform=`translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0) rotate(${r}deg)`}
   centre(){this.at((this.W-this.w)/2,(this.H-this.h)/2)}
   /* straight in: for the preview */
   start(){this.size();this.at(this.W*.12,this.H*.14);this.el.classList.add('on');this.go()}
   /* centre stage first, then off it goes */
-  reveal(ms=3500){this.size();this.centre();const big=Math.min(1.8,this.W*.86/this.w,this.H*.76/this.h);
+  reveal(ms=3500){this.size();this.centre();const big=Math.min(this.o.slot?1.6:1.8,this.W*.86/this.w,this.H*.76/this.h);
     this.inner.style.transition='none';this.inner.style.transform='scale(.3)';void this.el.offsetWidth;this.inner.style.transition='';
     this.dim.classList.add('on');this.el.classList.add('on');this.inner.style.transform=`scale(${big})`;
     if(!this.o.still)setTimeout(()=>{if(this.live)this.throw(this.W/2,this.H/2,18,()=>Math.random()*6.283,.42)},180);
     this.t=setTimeout(()=>{if(!this.live)return;this.dim.classList.remove('on');this.inner.style.transform='';
-      if(this.o.still)this.at((this.W-this.w)/2,this.H-this.h-this.H*.03);else this.go()},ms)}
-  go(){if(this.o.still||this.vx||!this.el.animate)return;this.vx=this.W*.15*(Math.random()<.5&&this.x>this.W*.2?-1:1);this.vy=this.W*.098;this.leg()}
+      if(this.o.slot&&(this.o.still||!this.o.bounce||!this.el.animate))this.park();else if(this.o.still)this.at((this.W-this.w)/2,this.H-this.h-this.H*.03);else this.go()},ms)}
+  go(){if(this.o.still||this.vx||!this.el.animate)return;this.vx=this.W*.15*(Math.random()<.5&&this.x>this.W*.2?-1:1);this.vy=this.W*.098;
+    if(this.o.slot){this.t1=Date.now();this.t=setTimeout(()=>{if(this.live)this.park()},this.o.bounce*1000)}this.leg()}
   /* one straight run from here to the next wall. The browser moves it by itself, so nothing on the page has to run in between.
      Moving it from a script made the TV work out every snowflake and light 60 times a second as well */
-  leg(){if(!this.live)return;const mx=Math.max(0,this.W-this.w),my=Math.max(0,this.H-this.h),x=Math.min(mx,Math.max(0,this.x)),y=Math.min(my,Math.max(0,this.y));
-    const tx=mx?(this.vx>0?mx-x:x)/Math.abs(this.vx):1/0,ty=my?(this.vy>0?my-y:y)/Math.abs(this.vy):1/0,t=Math.min(tx,ty);if(t===1/0)return;
-    const r=this.vx>0?1.2:-1.2,go=(x,y)=>({transform:`translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0) rotate(${r}deg)`}),ex=mx?x+this.vx*t:x,ey=my?y+this.vy*t:y;
+  leg(){if(!this.live)return;if(this.t1)this.scale(1-(1-this.end)*Math.min(1,(Date.now()-this.t1)/this.o.bounce/1000));  // a little smaller at every wall
+    const [ix,iy]=this.inset(),nx=-ix,ny=-iy,mx=Math.max(nx,this.W-this.w+ix),my=Math.max(ny,this.H-this.h+iy),x=Math.min(mx,Math.max(nx,this.x)),y=Math.min(my,Math.max(ny,this.y));
+    const tx=mx>nx?(this.vx>0?mx-x:x-nx)/Math.abs(this.vx):1/0,ty=my>ny?(this.vy>0?my-y:y-ny)/Math.abs(this.vy):1/0,t=Math.min(tx,ty);if(t===1/0)return;
+    const r=this.tilt=this.vx>0?1.2:-1.2,go=(x,y)=>({transform:`translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0) rotate(${r}deg)`}),ex=mx>nx?x+this.vx*t:x,ey=my>ny?y+this.vy*t:y;
     this.at(x,y,r);const a=this.run=this.el.animate([go(x,y),go(ex,ey)],{duration:Math.max(1,t*1000),fill:'forwards'});a.playbackRate=this.rate;
     a.onfinish=()=>{if(!this.live||a!==this.run)return;const hx=tx-t<.02?Math.sign(this.vx):0,hy=ty-t<.02?Math.sign(this.vy):0;if(hx)this.vx*=-1;if(hy)this.vy*=-1;
-      this.at(ex,ey,r);this.hit(hx,hy,mx,my);this.leg();a.cancel()}}
+      this.at(ex,ey,r);this.hit(hx,hy,nx,ny,mx,my);this.leg();a.cancel()}}
   /* where it's got to in the middle of a run */
   here(){const t=this.run&&this.run.currentTime||0;return [this.x+(this.vx||0)*t/1000,this.y+(this.vy||0)*t/1000]}
   /* 1 is normal; a paused song slows it to a drift. It eases rather than jerks */
   get speed(){return this.want}
   set speed(v){if(v===this.want)return;this.want=v;clearInterval(this.easing);this.easing=setInterval(()=>{this.rate+=(v-this.rate)*.3;if(Math.abs(v-this.rate)<.02){this.rate=v;clearInterval(this.easing)}if(this.run)this.run.playbackRate=this.rate},120)}
-  hit(hx,hy,mx,my){this.colour();this.el.classList.remove('hx','hy');requestAnimationFrame(()=>this.el.classList.add(hx?'hx':'hy'));
-    const near=this.H*.03,corner=(this.x<near||this.x>mx-near)&&(this.y<near||this.y>my-near);if(corner&&this.o.corner)this.o.corner();
+  hit(hx,hy,nx,ny,mx,my){this.colour();this.el.classList.remove('hx','hy');requestAnimationFrame(()=>this.el.classList.add(hx?'hx':'hy'));
+    const near=this.H*.03,corner=(this.x<nx+near||this.x>mx-near)&&(this.y<ny+near||this.y>my-near);if(corner&&this.o.corner)this.o.corner();
     const px=hx<0?0:hx>0?this.W:this.x+this.w/2,py=hy<0?0:hy>0?this.H:this.y+this.h/2;
     this.throw(px,py,8,()=>hx?(hx<0?0:Math.PI)+(Math.random()-.5)*2.4:(hy<0?1:-1)*Math.PI/2+(Math.random()-.5)*2.4,.12)}
   /* a handful of whatever falls in this look: snowflakes, eggs, hearts... Plain: musical notes */

@@ -88,6 +88,7 @@ ol{padding-left:20px;margin:0 0 6px}ol li{margin-bottom:8px}.save{margin-top:16p
     {% else %}
     <form method=post action="/admin/party/start" onsubmit='return confirm({{ ("Restart from the top of the playlist? This replaces the " ~ cfg.room_name ~ " queue.")|tojson }})'><button class="ghost small">↻ Restart from the playlist</button></form>
     <form method=post action="/admin/party/stop" onsubmit="return confirm('Stop party mode? The music carries on, but new songs won\'t go to the speaker.')"><button class="danger small">Stop party mode</button></form>
+    <form method=post action="/admin/clear" onsubmit='return confirm({{ ("Clear all songs? This empties Up next and the saved playlist “" ~ cfg.playlist_name ~ "” in Spotify, and the music in " ~ cfg.room_name ~ " stops.")|tojson }})'><button class="danger small">Clear all songs</button></form>
     {% endif %}
   </div>
 </div>
@@ -119,7 +120,7 @@ ol{padding-left:20px;margin:0 0 6px}ol li{margin-bottom:8px}.save{margin-top:16p
 <h2>House rules</h2>
 <form method=post action="/admin/settings" class="card pad">
   <label class=check><input type=checkbox name=lock_on {% if cfg.lock_on %}checked{% endif %}><span><b>🔒 Party lock</b><small>If a guest takes over the party speakers with Spotify, AirPlay or the Sonos app, the jukebox switches straight back. The TV is never affected.</small></span></label>
-  <label class=check><input type=checkbox name=dedications {% if cfg.dedications %}checked{% endif %}><span><b>💬 Comments on the TV</b><small>Guests can leave a comment on their songs, and it bounces around the TV when the song plays. You can add, change or remove a comment on any song.</small></span></label>
+  <label class=check><input type=checkbox name=dedications {% if cfg.dedications %}checked{% endif %}><span><b>💬 Comments on the TV</b><small>Guests can leave a comment on their songs, and it bounces around the TV when the song plays, shrinks, then settles in the corner. You can add, change or remove a comment on any song.</small></span></label>
   <label class=check><input type=checkbox name=block_duplicates {% if cfg.block_duplicates %}checked{% endif %}><span><b>No repeats</b><small>Blocks songs that are already coming up.</small></span></label>
   <label class=check><input type=checkbox name=block_explicit {% if cfg.block_explicit %}checked{% endif %}><span><b>Family-friendly</b><small>Blocks songs marked explicit.</small></span></label>
   <div class=two>
@@ -127,6 +128,7 @@ ol{padding-left:20px;margin:0 0 6px}ol li{margin-bottom:8px}.save{margin-top:16p
   <div><label for=s2>Votes needed to skip (0 = no skipping)</label><input id=s2 name=skip_votes type=number min=0 max=50 value="{{ cfg.skip_votes }}"></div>
   <div><label for=s3>Starting volume (0 = leave it alone)</label><input id=s3 name=start_volume type=number min=0 max=100 value="{{ cfg.start_volume if cfg.start_volume is not none else 20 }}"></div>
   <div><label for=s4>Loudest allowed (0 = no cap)</label><input id=s4 name=max_volume type=number min=0 max=100 value="{{ cfg.max_volume }}"></div>
+  <div><label for=s7>Seconds a comment bounces on the TV (0 = straight to the corner)</label><input id=s7 name=comment_secs type=number min=0 max=300 value="{{ cfg.comment_secs }}"></div>
   </div>
   <label for=s5>Guest PIN (blank = anyone on your Wi-Fi can add)</label><input id=s5 name=guest_pin value="{{ cfg.guest_pin }}" inputmode=numeric autocomplete=off>
   <label for=s6>Guest link for the QR code (blank = worked out for you)</label><input id=s6 name=guest_url value="{{ cfg.guest_url }}" placeholder="{{ link }}">
@@ -170,7 +172,7 @@ ol{padding-left:20px;margin:0 0 6px}ol li{margin-bottom:8px}.save{margin-top:16p
   <div class=track><img src="{{ t.image }}" alt="" loading=lazy><div class=meta><div class=t>{{ t.name }}</div><div class=a>{% if t.by %}<span class=by>{{ t.by }}</span> · {% endif %}{{ t.artists }}</div></div>
     <form method=post action="/admin/remove"><input type=hidden name=uri value="{{ t.uri }}"><button class="danger small" aria-label="Remove {{ t.name }}">Remove</button></form></div>
   {% else %}<div class=empty>Nothing saved yet.</div>{% endfor %}
-{% if tracks %}<form method=post action="/admin/clear" class=save onsubmit="return confirm('Remove every song from the playlist?')"><button class="danger small">Empty the whole playlist</button></form>{% endif %}
+{% if tracks %}<form method=post action="/admin/clear" class=save onsubmit="return confirm('{{ 'Clear all songs? This empties the saved playlist and Up next, and the music stops.' if party else 'Remove every song from the saved playlist?' }}')"><button class="danger small">Clear all songs</button></form>{% endif %}
 </div></details>{% endif %}
 {% endif %}
 {% endif %}
@@ -185,7 +187,7 @@ const fill=r=>r.style.setProperty('--v',r.value+'%');let shown='';
 function showNow(n){if(!n)return;window._playing=n.playing;$('#nptitle').textContent=n.title||'Nothing playing';$('#npartist').textContent=n.artist||'';
   const art=n.art||n.image||'';if(art!==shown||!$('#npimg').src){shown=art;$('#npimg').src=art||NOTE;$('#npbg').style.backgroundImage=backdrop(art);$('#npbg').style.opacity=art?1:0}
   const k=n.playing?'pause':'play';if($('#pp').dataset.k!==k){$('#pp').dataset.k=k;$('#pp').innerHTML=icon(k)}if(document.activeElement!==$('#vol')){$('#vol').value=n.volume;$('#volv').textContent=n.volume;fill($('#vol'))}}
-async function tryMsg(b){b.disabled=true;let ok=false;try{ok=(await fetch('/admin/api/try-message',{method:'POST'})).ok}catch(e){}b.disabled=false;toast(ok?'📺 Look at the TV! It stays for 30 seconds.':"That didn't work. Refresh this page and try again.")}
+async function tryMsg(b){b.disabled=true;let ok=false;try{ok=(await fetch('/admin/api/try-message',{method:'POST'})).ok}catch(e){}b.disabled=false;toast(ok?'📺 Look at the TV! It bounces, then stays in the corner for a minute.':"That didn't work. Refresh this page and try again.")}
 async function ctl(action,value){let r;try{r=await fetch('/admin/api/control',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,value})})}catch(e){toast("Can't reach the jukebox.");return}
   if(r.status===403){location.href='/admin/login';return}
   const d=await r.json();if(d.error)toast(d.error);else{showNow(d.now);setTimeout(poll,1500)}}

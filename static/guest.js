@@ -166,10 +166,10 @@ let snackT;
 function snack(t,warning){const s=$('#snack'),offer=OPT.comments&&Q&&Q.party;
   $('#snimg').src=t.image||NOTE;$('#sntitle').innerHTML=title(t.name);$('#snsub').textContent=warning||'In the queue ✓';
   $('#snbtn').style.display=offer?'':'none';$('#snbtn').onclick=()=>openMsg(Object.assign({},t,{mine:true}));
-  s.classList.toggle('wrap2',!!warning);s.classList.add('show');clearTimeout(snackT);snackT=setTimeout(hideSnack,warning?6000:3000);s.style.setProperty('--ms',warning?'6s':'3s');const b=$('#sntime');b.style.animation='none';void b.offsetWidth;b.style.animation=''}
+  s.classList.toggle('wrap2',!!warning);s.classList.add('show');clearTimeout(snackT);snackT=setTimeout(hideSnack,offer?10000:warning?6000:3000);s.style.setProperty('--ms',offer?'10s':warning?'6s':'3s');const b=$('#sntime');b.style.animation='none';void b.offsetWidth;b.style.animation=''}
 function hideSnack(){clearTimeout(snackT);$('#snack').classList.remove('show')}
 { // touching it or tabbing to it stops the clock
-  const s=$('#snack'),hold=()=>{clearTimeout(snackT);s.classList.add('held')},go=()=>{s.classList.remove('held');clearTimeout(snackT);snackT=setTimeout(hideSnack,1500)};
+  const s=$('#snack'),hold=()=>{clearTimeout(snackT);s.classList.add('held')},go=()=>{s.classList.remove('held');clearTimeout(snackT);snackT=setTimeout(hideSnack,4000)};
   s.addEventListener('pointerdown',hold);s.addEventListener('pointerup',go);s.addEventListener('mouseenter',hold);s.addEventListener('mouseleave',go);$('#snbtn').addEventListener('focus',hold);$('#snbtn').addEventListener('blur',go)}
 
 /* ---------- now playing ---------- */

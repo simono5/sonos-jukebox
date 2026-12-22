@@ -204,6 +204,18 @@ def start_party(ip, playlist_id, volume=None, empty=False, extra=()):
         invalidate()
 
 
+def clear(ip):
+    """Empty the queue. The music stops, and the first song added starts it again. The TV's sound is left alone."""
+    with _lock:
+        c = _coord(ip)
+        on_queue = c.avTransport.GetMediaInfo([("InstanceID", 0)])["CurrentURI"].startswith("x-rincon-queue:")
+        c.clear_queue()
+        if on_queue:
+            c.avTransport.SetAVTransportURI([
+                ("InstanceID", 0), ("CurrentURI", f"x-rincon-queue:{c.uid}#0"), ("CurrentURIMetaData", "")])
+        invalidate()
+
+
 def control(ip, action, value=None):
     with _lock:
         c = _coord(ip)
