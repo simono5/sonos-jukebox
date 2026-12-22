@@ -75,6 +75,10 @@ To use several speakers, group them in the Sonos app first, then choose any spea
 - **If you want to play something else yourself,** turn off the party lock in Settings, or press **Stop party mode**.
 - **Your data stays at home.** Everything is stored in the `/data` folder on your own server. Nothing is sent anywhere except Spotify, using your own developer app.
 
+## Claude song ideas (optional)
+
+Guests can describe what they fancy ("80s songs everyone can sing", "that one from the end of Dirty Dancing") and [Claude](https://claude.com) suggests songs, which the jukebox then finds on Spotify. To turn it on, make an API key at [platform.claude.com](https://platform.claude.com), add some credit, and paste the key into the admin page. API use is paid for separately from a Claude subscription. Only the words the guest types are sent to Claude, never your queue, playlist or anything else from Spotify. There's a daily limit on the admin page and a limit of 20 an hour for each phone.
+
 ## If something goes wrong
 
 Open **Log** at the top of the admin page. It shows the errors people were shown, speaker and Spotify problems, and errors from guests' browsers. **Everything** adds normal events such as songs added and parties started. The same log is in `/data/logs/jukebox.log` and `docker logs`. It includes guests' names and IP addresses, so check it before you post it anywhere. PINs, keys and Spotify logins are blanked out.

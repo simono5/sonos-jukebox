@@ -3,7 +3,7 @@
 <meta name=theme-color content="#0d0f14"><meta name=apple-mobile-web-app-capable content=yes>
 <meta name=apple-mobile-web-app-status-bar-style content=black-translucent>
 <link rel=manifest href="/manifest.webmanifest"><link rel=icon href="/static/icon.svg"><link rel=apple-touch-icon href="/static/icon-180.png"><meta name=apple-mobile-web-app-title content=Jukebox>
-<title>Jukebox</title><link rel=stylesheet href="/static/style.css?v=3"></head><body>
+<title>Jukebox</title><link rel=stylesheet href="/static/style.css?v=4"></head><body>
 <div class=wrap>
   <div class=top>
     <div><h1>🎵 Jukebox</h1><p class=sub id=subtitle style="margin:0">{% if playlist_name %}Adding to <b>{{ playlist_name }}</b>{% endif %}</p></div>
@@ -38,7 +38,9 @@
   <div class=tabs><button id=tabS class=on onclick="show('s')">Search</button><button id=tabP onclick="show('p')">Up next <span id=pcount></span></button></div>
 
   <div id=viewS>
-    <form id=f class=searchbar><input id=q type=search enterkeyhint=search placeholder="Search songs, artists, albums" autocomplete=off></form>
+    <form id=f class=searchbar><input id=q type=search enterkeyhint=search placeholder="{{ 'Search, or describe a mood' if claude else 'Search songs, artists, albums' }}" autocomplete=off></form>
+    <div id=soon></div>
+    <div id=ask></div>
     <div id=results><div class=empty>🔎 Search for anything. Tap <b>Add</b> and it goes in the queue.</div></div>
   </div>
   <div id=viewP style="display:none">
@@ -60,6 +62,8 @@
 <script>
 const IS_ADMIN = {{ 'true' if is_admin else 'false' }};
 const BLOCK_EXPLICIT = {{ 'true' if block_explicit else 'false' }};
+const BLOCK_DUPES = {{ 'true' if block_duplicates else 'false' }};
+const CLAUDE = {{ 'true' if claude else 'false' }};
 let myName = {{ name|tojson }};
 const $=s=>document.querySelector(s);
 const T={};let tid=0;
@@ -82,7 +86,17 @@ $('#sheet')&&($('#sheet').onclick=e=>{if(e.target.id==='sheet'){$('#sheet').clas
 function asked(){try{return localStorage.getItem('asked')}catch(e){return true}}
 
 /* ---------- rows ---------- */
-function addBtn(t){const id=++tid;T[id]=t;
+/* is a song already playing or queued? The same song can be on Spotify several times, so compare names too */
+function plain(s){return String(s||'').toLowerCase().replace(/[(\[][^)\]]*\b(feat|ft|with|remaster(ed)?)\b[^)\]]*[)\]]/g,'').replace(/\s+-\s+[^-]*\bremaster(ed)?\b.*$/,'').replace(/[^\p{L}\p{N}_]/gu,'')}
+function names(s){return String(s||'').toLowerCase().split(/,|&|\bfeat\b|\bfeaturing\b/).map(x=>x.replace(/[^\p{L}\p{N}_]/gu,''))}
+function same(a,b){if(a.uri&&a.uri===b.uri)return true;const p=plain(a.name);if(!p||p!==plain(b.name||b.title))return false;
+  const x=names(a.artists),y=names(b.artists||b.artist);return !!(x[0]&&y[0]&&(x.includes(y[0])||y.includes(x[0])))}
+function queued(t){if(!Q||Q.error)return '';
+  if(Q.party){if(Q.now&&Q.now.title&&same(t,Q.now))return 'Playing';return Q.upcoming.some(u=>same(t,u))?'Queued ✓':''}
+  return (Q.tracks||[]).some(u=>same(t,u))?'Queued ✓':''}
+function addBtn(t){const id=++tid;T[id]=t;return `<span class=ab data-id=${id}>${btnFor(id)}</span>`}
+function btnFor(id){const t=T[id],on=queued(t);
+  if(on&&BLOCK_DUPES)return `<button class="added small" disabled>${on}</button>`;
   if(BLOCK_EXPLICIT&&t.explicit)return `<button class="ghost small" disabled>Explicit</button>`;
   if(added.has(t.uri))return `<button class="added small" disabled>Added ✓</button>`;
   return `<button class=small onclick="add(${id},this)">Add</button>`}
@@ -92,6 +106,30 @@ function row(t,opts={}){
   return `<div class=track>${left}<div class=meta><div class=t>${esc(t.name)}${t.explicit?' <small>🅴</small>':''}</div><div class=a>${esc(sub)}</div></div>${addBtn(t)}</div>`}
 function albumTile(a){return `<div class=album onclick="openAlbum('${esc(a.id)}')"><img src="${esc(a.image)}" alt="" loading=lazy><div class=t>${esc(a.name)}</div><div class=a>${esc(a.year)}</div></div>`}
 function skeleton(n){return '<div class=card>'+'<div class=skel></div>'.repeat(n)+'</div>'}
+
+/* ---------- playing soon, and buttons that keep up with the queue ---------- */
+let soonSig;
+function renderSoon(){const el=$('#soon');if(!el||!Q||Q.error)return;
+  const list=Q.party?Q.upcoming.slice(0,8):(Q.tracks||[]).slice(-8).reverse();
+  const all=Q.party?Q.upcoming.concat(Q.now||[]):Q.tracks||[];
+  const sig=JSON.stringify([Q.party,all.map(t=>t.uri),list.map(t=>t.by),Q.upcoming_total]);if(sig===soonSig)return;soonSig=sig;
+  const x=el.querySelector('.soon'),left=x?x.scrollLeft:0;
+  el.innerHTML=list.length?`<div class=soonhead><h2>${Q.party?'Playing soon':'Already on the playlist'}</h2><a onclick="show('p')">See all</a></div>
+   <div class=soon>${list.map((t,i)=>`<div class=s onclick="show('p')"><img src="${esc(t.image)}" alt=""><div class=meta><div class=t>${esc(t.name)}</div><div class=a>${esc(t.artists)}</div><div class=w>${Q.party&&i===0?'<b>Next</b>':''}${Q.party&&i===0&&t.by?' · ':''}${t.by?'<span class=by>'+esc(t.by)+'</span>':''}</div></div></div>`).join('')}</div>`:'';
+  if(left)el.querySelector('.soon').scrollLeft=left;
+  document.querySelectorAll('.ab').forEach(s=>{const b=s.firstElementChild;if(b&&b.textContent!=='…')s.innerHTML=btnFor(+s.dataset.id)})}
+
+/* ---------- ask Claude ---------- */
+const IDEAS=['80s songs everyone can sing','Christmas party classics','Fill the dance floor','90s guilty pleasures','Chilled songs for later on'];
+function renderAsk(q){const el=$('#ask');if(!el||!CLAUDE)return;
+  el.innerHTML=q?`<button class="ghost askbtn" onclick="askClaude(this.dataset.q)" data-q="${esc(q)}">✨ Ask Claude for ideas: “${esc(q)}”</button>`
+   :`<div class=chips>${IDEAS.map(i=>`<button class="ghost small" onclick="askClaude(this.textContent.slice(2).trim())">✨ ${i}</button>`).join('')}</div>`}
+async function askClaude(q){clearTimeout(typing);const my=++searchSeq;$('#q').value=q;$('#q').blur();
+  $('#ask').innerHTML='<p class=sub>✨ Claude is thinking of songs…</p>';$('#results').innerHTML=skeleton(6);
+  const d=await api('/api/ask',{q});if(my!==searchSeq)return;
+  $('#ask').innerHTML=`<button class="ghost askbtn" onclick="search($('#q').value.trim())">🔎 Normal search for “${esc(q)}”</button>`;
+  if(d.error){$('#results').innerHTML=`<div class="card pad">${esc(d.error)}</div>`;return}
+  $('#results').innerHTML=`<h2>✨ Claude's ideas</h2><div class=card>${d.songs.length?d.songs.map(t=>row(t)).join(''):'<div class=empty>No ideas for that one. Try describing a mood, an era or an artist.</div>'}</div>`}
 
 /* ---------- search ---------- */
 function renderSearch(d){
@@ -104,7 +142,7 @@ function renderSearch(d){
   h+=`<h2>${d.popular.length?'Other songs':'Songs'}</h2><div class=card id=songs>${d.songs.length?d.songs.map(t=>row(t)).join(''):'<div class=empty>No songs found.</div>'}</div>`;
   if(d.next_offset&&d.songs.length)h+=`<button class="ghost more" id=morebtn onclick="moreSongs()">Show more songs</button>`;
   $('#results').innerHTML=h;}
-async function search(q){const my=++searchSeq;
+async function search(q){const my=++searchSeq;renderAsk(q);
   $('#results').innerHTML=skeleton(6);
   const d=await api('/api/search?q='+encodeURIComponent(q));
   if(my!==searchSeq)return;  // a newer search has started
@@ -129,7 +167,7 @@ const f=$('#f');
 if(f){
   f.onsubmit=e=>{e.preventDefault();clearTimeout(typing);const q=$('#q').value.trim();if(q){$('#q').blur();search(q)}};
   $('#q').addEventListener('input',e=>{clearTimeout(typing);const q=e.target.value.trim();
-    if(!q){searchSeq++;$('#results').innerHTML='';return}
+    if(!q){searchSeq++;$('#results').innerHTML='';renderAsk('');return}
     if(q.length>=2)typing=setTimeout(()=>search(q),550)});
 }
 
@@ -138,7 +176,7 @@ async function add(id,b){const t=T[id];
   b.disabled=true;b.textContent='…';
   const d=await api('/api/add',{uri:t.uri,name:t.name,artists:t.artists,image:t.image,explicit:t.explicit});
   if(d.ok){added.add(t.uri);b.className='added small';b.textContent='Added ✓';toast(d.warning||('🎶 '+t.name+' is in the queue'));if(navigator.vibrate)navigator.vibrate(30);loadQueue()}
-  else{b.disabled=false;b.textContent='Add';toast(d.error||'Something went wrong')}}
+  else{b.disabled=false;b.textContent='Add';toast(d.error||'Something went wrong');loadQueue()}}
 async function removeMine(id,b){const t=T[id];if(!confirm('Remove “'+t.name+'”?'))return;
   b.disabled=true;
   const d=await api('/api/remove',{uri:t.uri});if(d.ok){added.delete(t.uri);toast('Removed '+t.name);loadQueue()}else{b.disabled=false;toast(d.error||'Something went wrong')}}
@@ -193,10 +231,10 @@ function renderQueue(force){const el=$('#plist');if(!el||!Q)return;
     el.innerHTML=Q.tracks.length?Q.tracks.map((t,i)=>qRow(t,i,false)).join(''):'<div class=empty>Nothing yet. Be the first!</div>';
   }}
 let alertT;
-async function loadQueue(){if(!$('#plist'))return;Q=await api('/api/queue');renderNow();
+async function loadQueue(){if(!$('#plist'))return;Q=await api('/api/queue');renderNow();renderSoon();
   if(Q.alert&&Q.alert.t!==alertT){if(alertT!==undefined)toast(Q.alert.msg);alertT=Q.alert.t}else if(!Q.alert&&alertT===undefined)alertT=null;
   if(view==='p'||!$('#pcount').textContent)renderQueue();else if(Q.party)$('#pcount').textContent=Q.upcoming_total?`(${Q.upcoming_total})`:'';else $('#pcount').textContent=Q.tracks&&Q.tracks.length?`(${Q.tracks.length})`:''}
 
-if($('#plist')){renderHello();loadQueue();setInterval(()=>{if(!document.hidden)loadQueue()},5000);
+if($('#plist')){renderHello();renderAsk('');loadQueue();setInterval(()=>{if(!document.hidden)loadQueue()},5000);
   document.addEventListener('visibilitychange',()=>{if(!document.hidden)loadQueue()})}
 </script></body></html>

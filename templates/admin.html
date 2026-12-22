@@ -1,6 +1,6 @@
 <!doctype html><html lang=en><head><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1"><link rel=icon href="/static/icon.svg">
-<title>Jukebox admin</title><link rel=stylesheet href="/static/style.css?v=3">
+<title>Jukebox admin</title><link rel=stylesheet href="/static/style.css?v=4">
 <style>.ctl{display:flex;gap:10px;justify-content:center;margin:12px 0}.ctl button{font-size:1.3rem;width:64px;height:52px;padding:0}
 input[type=range]{padding:0;accent-color:var(--accent)}.btns{display:flex;gap:10px;flex-wrap:wrap;margin-top:12px}.qr{width:150px;height:150px;background:#fff;border-radius:12px;padding:8px}
 .status{display:flex;align-items:center;gap:8px;font-weight:700}.dot{width:10px;height:10px;border-radius:50%;background:var(--muted)}.dot.on{background:var(--accent);box-shadow:0 0 10px var(--accent)}</style></head><body><div class=wrap>
@@ -84,7 +84,16 @@ input[type=range]{padding:0;accent-color:var(--accent)}.btns{display:flex;gap:10
   </div>
 </div>
 
-<h2>5 · Settings</h2>
+<h2 id=claude>5 · Claude song ideas</h2>
+<form method=post action="/admin/claude" class="card pad">
+  <div class=status><span class="dot {{ 'on' if cfg.claude_key }}"></span>{{ 'Claude is on' if cfg.claude_key else 'Claude is off' }}</div>
+  <p class=sub style="margin-top:6px">Guests can describe what they fancy (“80s songs everyone can sing”) and Claude suggests songs. Only the words they type are sent to Claude. It needs your own API key from <a href="https://platform.claude.com" target="_blank" rel=noopener>platform.claude.com</a>, which is paid for separately from a Claude subscription.</p>
+  <label>{{ 'Replace the API key (leave blank to keep it)' if cfg.claude_key else 'Claude API key' }}</label><input name=claude_key type=password autocomplete=new-password placeholder="sk-ant-…">
+  <label>Most questions per day, everyone together</label><input name=claude_per_day type=number min=0 max=5000 value="{{ cfg.claude_per_day }}">
+  <div class=btns><button>{{ 'Save' if cfg.claude_key else 'Turn on Claude' }}</button>{% if cfg.claude_key %}<button class=danger name=remove value=1>Turn off and delete the key</button>{% endif %}</div>
+</form>
+
+<h2>6 · Settings</h2>
 <form method=post action="/admin/settings" class="card pad">
   <label>Guest PIN (blank = anyone on your Wi-Fi can add)</label><input name=guest_pin value="{{ cfg.guest_pin }}" inputmode=numeric>
   <label>Max songs per person per hour (0 = no limit)</label><input name=max_per_hour type=number min=0 value="{{ cfg.max_per_hour }}">
@@ -98,7 +107,7 @@ input[type=range]{padding:0;accent-color:var(--accent)}.btns{display:flex;gap:10
 </form>
 
 {% if cfg.playlist_id %}
-<h2>6 · Songs on the playlist ({{ tracks|length }})</h2>
+<h2>7 · Songs on the playlist ({{ tracks|length }})</h2>
 <div class=card>
   {% for t in tracks %}
   <div class=track><img src="{{ t.image }}" alt="" loading=lazy><div class=meta><div class=t>{{ t.name }}</div><div class=a>{% if t.by %}<span class=by>{{ t.by }}</span> · {% endif %}{{ t.artists }}</div></div>

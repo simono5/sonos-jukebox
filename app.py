@@ -71,11 +71,12 @@ from flask import (Flask, Response, g, jsonify, redirect, render_template, reque
 from werkzeug.exceptions import HTTPException
 from werkzeug.security import check_password_hash, generate_password_hash
 
+import ask_claude
 import jukebox_log
 import sonos_ctl as sonos
 from jukebox_log import clean, log
 
-VERSION = "1.2.1"
+VERSION = "1.3"
 
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
 PORT = int(os.environ.get("PORT", 8185))
@@ -119,6 +120,8 @@ DEFAULTS = {
     "lock_on": True,
     "max_volume": 0,
     "start_volume": 20,
+    "claude_key": "",
+    "claude_per_day": 200,
 }
 
 
@@ -145,7 +148,8 @@ def load_config():
 CFG = load_config()
 app.secret_key = CFG["secret_key"]
 jukebox_log.setup(app, DATA_DIR, lambda: [CFG.get(k) for k in (
-    "secret_key", "refresh_token", "access_token", "client_id", "client_secret", "admin_pin_hash", "oauth_state")])
+    "secret_key", "refresh_token", "access_token", "client_id", "client_secret", "admin_pin_hash", "oauth_state",
+    "claude_key")])
 
 
 def save_config():
@@ -380,6 +384,27 @@ def _norm(s):
     return re.sub(r"[^a-z0-9]", "", (s or "").lower())
 
 
+def _plain(title):
+    """A title without "feat. X", "2011 Remaster" and so on. Live versions and remixes stay different songs."""
+    t = re.sub(r"[\(\[][^\)\]]*\b(feat|ft|with|remaster(ed)?)\b[^\)\]]*[\)\]]", "", title or "", flags=re.I)
+    t = re.sub(r"\s+-\s+[^-]*\bremaster(ed)?\b.*$", "", t, flags=re.I)
+    return re.sub(r"\W", "", t.lower())
+
+
+def _same_artist(a, b):
+    """True if the main artist of either one appears in the other ("Sia" and "Sia, Sean Paul")."""
+    names = [[re.sub(r"\W", "", n) for n in re.split(r",|&|\bfeat\b|\bfeaturing\b", (x or "").lower())] for x in (a, b)]
+    first = [n[0] for n in names]
+    return bool(all(first) and (first[0] in names[1] or first[1] in names[0]))
+
+
+def same_song(a, b):
+    """a and b are (uri, title, artists). The same song can be on Spotify several times."""
+    if a[0] and a[0] == b[0]:
+        return True
+    return bool(_plain(a[1])) and _plain(a[1]) == _plain(b[1]) and _same_artist(a[2], b[2])
+
+
 def _dedupe(tracks, seen=None):
     seen = set() if seen is None else seen
     out = []
@@ -557,7 +582,8 @@ def index():
     return render_template("guest.html", needs_pin=not guest_allowed(),
                            playlist_name=CFG["playlist_name"], name=guest_name(),
                            ready=bool(CFG["refresh_token"] and CFG["playlist_id"]),
-                           block_explicit=CFG["block_explicit"], is_admin=bool(session.get("admin")))
+                           block_explicit=CFG["block_explicit"], block_duplicates=CFG["block_duplicates"],
+                           claude=bool(CFG["claude_key"]), is_admin=bool(session.get("admin")))
 
 
 @app.route("/tv")
@@ -749,6 +775,62 @@ def api_more_songs():
     return jsonify(songs=songs, next_offset=offset + 30 if songs else None)
 
 
+ask_cache = {}  # words -> (time, songs)
+ask_times = {}  # ip -> [timestamps]
+ask_day = {"day": "", "count": 0}
+ask_lock = threading.Lock()
+ASKS_PER_HOUR = 20  # per phone
+
+
+def _find_song(want):
+    """Look one of Claude's ideas up on Spotify. None if Spotify hasn't got it."""
+    title, artist = (re.sub(r'["\n:]', " ", want[k])[:100].strip() for k in ("title", "artist"))
+    hits = _tracks_from(_search(f'track:"{title}" artist:"{artist}"', "track")) or \
+        _tracks_from(_search(f"{title} {artist}", "track"))
+    return next((t for t in hits if same_song((None, title, artist), (None, t["name"], t["artists"]))), None)
+
+
+@app.post("/api/ask")
+@guest_api
+def api_ask():
+    """Song ideas from Claude for a description like "80s songs everyone can sing"."""
+    if not CFG["claude_key"]:
+        return jsonify(error="Claude isn't switched on for this jukebox."), 404
+    body = request.get_json(silent=True)
+    q = clean(body.get("q") if isinstance(body, dict) else "", 200)
+    if len(q) < 2:
+        return jsonify(error="Type what you're in the mood for first."), 400
+    key, now, ip = (q.lower(), CFG["block_explicit"]), time.time(), request.remote_addr
+    hit = ask_cache.get(key)
+    if hit and now - hit[0] < 3600:
+        return jsonify(q=q, songs=hit[1])
+    with ask_lock:
+        stamps = [t for t in ask_times.get(ip, []) if now - t < 3600]
+        if len(stamps) >= ASKS_PER_HOUR:
+            return jsonify(error="You've asked Claude a lot this hour. Normal search still works."), 429
+        today = time.strftime("%Y-%m-%d")
+        if ask_day["day"] != today:
+            ask_day.update(day=today, count=0)
+        if ask_day["count"] >= int(CFG["claude_per_day"] or 0):
+            return jsonify(error="Claude has had enough for today. Normal search still works."), 429
+        ask_day["count"] += 1
+        ask_times[ip] = stamps + [now]
+    try:
+        ideas, used = ask_claude.suggest(CFG["claude_key"], q, CFG["block_explicit"])
+    except ask_claude.AskError as e:
+        log.warning("Claude: %s", clean(e.detail))
+        return jsonify(error=str(e)), 502
+    found = _dedupe([t for t in pool.map(_find_song, ideas) if t])
+    if CFG["block_explicit"]:
+        found = [t for t in found if not t["explicit"]]
+    log.info("%s asked Claude for \"%s\": %d ideas, %d on Spotify (%s)", who(), q, len(ideas), len(found), used)
+    if len(ask_cache) > 200:
+        ask_cache.clear()
+    if found:
+        ask_cache[key] = (now, found)
+    return jsonify(q=q, songs=found)
+
+
 @app.get("/api/album/<album_id>")
 @guest_api
 def api_album(album_id):
@@ -795,12 +877,15 @@ def api_add():
     if party_on():
         try:
             state = party_state(me)
-            if CFG["block_duplicates"] and (state["now"].get("uri") == uri or
-                                            any(i["uri"] == uri for i in state["upcoming"])):
+            new = (uri, body.get("name"), body.get("artists"))
+            if CFG["block_duplicates"] and any(
+                    same_song(new, (i.get("uri"), i.get("title"), i.get("artist")))
+                    for i in [state["now"]] + state["upcoming"]):
                 return jsonify(error="That song is already coming up."), 409
         except Exception as e:
             log.warning("couldn't check for duplicates: %s", e)
-    elif CFG["block_duplicates"] and any(t["uri"] == uri for t in playlist_tracks()):
+    elif CFG["block_duplicates"] and any(same_song((uri, body.get("name"), body.get("artists")),
+                                                   (t["uri"], t["name"], t["artists"])) for t in playlist_tracks()):
         return jsonify(error="That song is already on the playlist."), 409
 
     r = sp("POST", f"/playlists/{CFG['playlist_id']}/items", json={"uris": [uri]})
@@ -982,6 +1067,33 @@ def admin_keys():
     CFG.update(client_id=cid, client_secret=secret)
     save_config()
     return redirect(url_for("admin", msg="Spotify keys saved. Now log in to Spotify."))
+
+
+@app.post("/admin/claude")
+@admin_required
+def admin_claude():
+    if request.form.get("remove"):
+        CFG["claude_key"] = ""
+        save_config()
+        log.info("Claude switched off")
+        return redirect(url_for("admin", msg="Claude is switched off and the key is deleted from the jukebox."))
+    key = (request.form.get("claude_key") or "").strip()
+    if key:
+        try:
+            ask_claude.check(key)
+        except ask_claude.AskError as e:
+            log.warning("Claude key check failed: %s", clean(e.detail.replace(key, "[hidden]")))
+            return oops("That key didn't work, so it wasn't saved. Check it was copied in full and that your Claude Console account has credit. The log has the details.")
+        CFG["claude_key"] = key
+        log.info("Claude switched on")
+    elif not CFG["claude_key"]:
+        return oops("Paste a Claude API key first.")
+    try:
+        CFG["claude_per_day"] = max(0, min(5000, int(request.form.get("claude_per_day") or 0)))
+    except ValueError:
+        pass
+    save_config()
+    return redirect(url_for("admin", msg="Claude is on. Guests can now ask it for song ideas."))
 
 
 @app.get("/admin/connect")

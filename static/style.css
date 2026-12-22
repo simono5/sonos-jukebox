@@ -79,3 +79,14 @@ a{color:var(--accent)}small{color:var(--muted)}code{background:#12151c;padding:2
 .skel{height:48px;border-radius:10px;background:linear-gradient(90deg,#1a1e28,#232836,#1a1e28);background-size:200% 100%;animation:sk 1.2s infinite;margin:9px 0}
 @keyframes sk{0%{background-position:200% 0}100%{background-position:-200% 0}}
 .empty{color:var(--muted);text-align:center;padding:26px 10px}
+
+/* playing soon + Claude ideas */
+.soonhead{display:flex;justify-content:space-between;align-items:baseline}.soonhead h2{margin:4px 0 8px}.soonhead a{cursor:pointer;font-size:.85rem}
+.soon,.chips{display:flex;gap:10px;overflow-x:auto;scrollbar-width:none;margin:0 -16px 12px;padding:0 16px}
+.soon::-webkit-scrollbar,.chips::-webkit-scrollbar{display:none}
+.soon .s{flex:0 0 212px;display:flex;gap:10px;align-items:center;background:var(--card);border-radius:12px;padding:8px;cursor:pointer}
+.soon img{width:46px;height:46px;border-radius:8px;object-fit:cover;background:#222;flex:none}.soon .meta{min-width:0;flex:1}
+.soon .t,.soon .a,.soon .w{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1.3}
+.soon .t{font-weight:650;font-size:.9rem}.soon .a{color:var(--muted);font-size:.8rem}.soon .w{font-size:.75rem;min-height:1em}.soon .w b{color:var(--accent2)}
+.chips button{flex:none;border-radius:999px;font-weight:600}
+.askbtn{width:100%;margin-bottom:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border-color:rgba(245,196,81,.5)}
