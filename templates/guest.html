@@ -87,7 +87,7 @@ function asked(){try{return localStorage.getItem('asked')}catch(e){return true}}
 
 /* ---------- rows ---------- */
 /* is a song already playing or queued? The same song can be on Spotify several times, so compare names too */
-function plain(s){return String(s||'').toLowerCase().replace(/[(\[][^)\]]*\b(feat|ft|with|remaster(ed)?)\b[^)\]]*[)\]]/g,'').replace(/\s+-\s+[^-]*\bremaster(ed)?\b.*$/,'').replace(/[^\p{L}\p{N}_]/gu,'')}
+function plain(s){return String(s||'').toLowerCase().replace(/[(\[][^)\]]*\b(feat|ft|with|remaster(ed)?)\b[^)\]]*[)\]]/g,'').replace(/[(\[](from|single version|radio edit|original mix)\b[^)\]]*[)\]]/g,'').replace(/\s+-\s+[^-]*\bremaster(ed)?\b.*$/,'').replace(/\s+-\s+(from\b|single version|radio edit|original mix).*$/,'').replace(/[^\p{L}\p{N}_]/gu,'')}
 function names(s){return String(s||'').toLowerCase().split(/,|&|\bfeat\b|\bfeaturing\b/).map(x=>x.replace(/[^\p{L}\p{N}_]/gu,''))}
 function same(a,b){if(a.uri&&a.uri===b.uri)return true;const p=plain(a.name);if(!p||p!==plain(b.name||b.title))return false;
   const x=names(a.artists),y=names(b.artists||b.artist);return !!(x[0]&&y[0]&&(x.includes(y[0])||y.includes(x[0])))}

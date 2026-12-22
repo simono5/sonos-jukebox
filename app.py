@@ -76,7 +76,7 @@ import jukebox_log
 import sonos_ctl as sonos
 from jukebox_log import clean, log
 
-VERSION = "1.3.1"
+VERSION = "1.3.2"
 
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
 PORT = int(os.environ.get("PORT", 8185))
@@ -447,7 +447,9 @@ def _norm(s):
 def _plain(title):
     """A title without "feat. X", "2011 Remaster" and so on. Live versions and remixes stay different songs."""
     t = re.sub(r"[\(\[][^\)\]]*\b(feat|ft|with|remaster(ed)?)\b[^\)\]]*[\)\]]", "", title or "", flags=re.I)
+    t = re.sub(r"[\(\[](from|single version|radio edit|original mix)\b[^\)\]]*[\)\]]", "", t, flags=re.I)
     t = re.sub(r"\s+-\s+[^-]*\bremaster(ed)?\b.*$", "", t, flags=re.I)
+    t = re.sub(r"\s+-\s+(from\b|single version|radio edit|original mix).*$", "", t, flags=re.I)
     return re.sub(r"\W", "", t.lower())
 
 
@@ -881,7 +883,16 @@ def _find_song(want):
     title, artist = (re.sub(r'["\n:]', " ", want[k])[:100].strip() for k in ("title", "artist"))
     hits = _tracks_from(_search(f'track:"{title}" artist:"{artist}"', "track")) or \
         _tracks_from(_search(f"{title} {artist}", "track"))
-    return next((t for t in hits if same_song((None, title, artist), (None, t["name"], t["artists"]))), None)
+    fits = [t for t in hits if same_song((None, title, artist), (None, t["name"], t["artists"]))]
+    if not fits:
+        return None
+
+    def cover(t):
+        """Cover versions often credit the original artist plus the band that really plays it."""
+        names = [n.strip().lower() for n in t["artists"].split(",")]
+        extra = [n for n in names[1:] if re.sub(r"\W", "", n) not in re.sub(r"\W", "", t["name"].lower())]
+        return (names[0] != artist.lower(), len(extra))
+    return min(fits, key=cover)  # Spotify's own order decides between equals
 
 
 @app.post("/api/ask")
