@@ -11,6 +11,8 @@ import urllib.parse
 import soco
 from soco.plugins.sharelink import ShareLinkPlugin
 
+from jukebox_log import log
+
 _lock = threading.RLock()
 _cache = {}
 TRACK_RE = re.compile(r"spotify:track:([A-Za-z0-9]+)")
@@ -41,8 +43,8 @@ def discover():
     for z in zones:
         try:
             rooms.append({"name": z.player_name, "ip": z.ip_address})
-        except Exception:
-            pass
+        except Exception as e:
+            log.warning("skipped a speaker that didn't answer (%s): %s", z.ip_address, e)
     return sorted(rooms, key=lambda r: r["name"])
 
 
@@ -174,8 +176,8 @@ def start_party(ip, playlist_id, volume=None):
         c.play_from_queue(0)
         try:
             c.play_mode = "REPEAT_ALL"  # never go silent: start the queue again when it runs out
-        except Exception:
-            pass  # the music is playing; the watchdog sets this again within a few seconds
+        except Exception as e:  # the music is playing; the watchdog sets this again within a few seconds
+            log.warning("couldn't set repeat: %s", e)
         invalidate()
 
 
@@ -232,8 +234,8 @@ def reclaim(ip, index, seconds=0):
         if seconds > 3:
             try:
                 c.seek(f"{seconds // 3600}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}")
-            except Exception:
-                pass
+            except Exception as e:
+                log.warning("couldn't pick the song up where it left off: %s", e)
         invalidate()
 
 
@@ -260,3 +262,15 @@ def cap_volume(ip, limit):
             invalidate()
             return True
     return False
+
+
+def describe(ip):
+    """One line on what a speaker is doing right now, for the log."""
+    c = _coord(ip)
+    av, me = c.avTransport, [("InstanceID", 0)]
+    uri = av.GetMediaInfo(me).get("CurrentURI", "") or ""
+    source = ("TV" if uri.startswith("x-sonos-htastream:") else
+              "party queue" if uri.startswith("x-rincon-queue:") else uri.split(":")[0] or "nothing")
+    return (f"{c.player_name} ({c.ip_address}), source {source}, "
+            f"{c.get_current_transport_info().get('current_transport_state')}, play mode {c.play_mode}, "
+            f"{c.queue_size} queued, allows: {av.GetCurrentTransportActions(me).get('Actions', '')}")

@@ -12,7 +12,9 @@ import base64
 import hmac
 import io
 import json
+import logging
 import os
+import platform
 import re
 import secrets
 import threading
@@ -64,11 +66,16 @@ socket.getaddrinfo = _cached_getaddrinfo
 import qrcode
 import qrcode.image.svg
 import requests
-from flask import (Flask, Response, jsonify, redirect, render_template, request,
+from flask import (Flask, Response, g, jsonify, redirect, render_template, request,
                    session, url_for)
+from werkzeug.exceptions import HTTPException
 from werkzeug.security import check_password_hash, generate_password_hash
 
+import jukebox_log
 import sonos_ctl as sonos
+from jukebox_log import clean, log
+
+VERSION = "2026.12.22"
 
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
 PORT = int(os.environ.get("PORT", 8185))
@@ -137,6 +144,8 @@ def load_config():
 
 CFG = load_config()
 app.secret_key = CFG["secret_key"]
+jukebox_log.setup(app, DATA_DIR, lambda: [CFG.get(k) for k in (
+    "secret_key", "refresh_token", "access_token", "client_id", "client_secret", "admin_pin_hash", "oauth_state")])
 
 
 def save_config():
@@ -164,6 +173,68 @@ search_cache = {}  # query -> (time, result)
 
 
 # ---------- guests ----------
+def who():
+    """Who a request came from, for the log."""
+    name = clean(session.get("name"), 24)
+    label = "admin" if session.get("admin") else "guest"
+    return f"{label} {name} ({request.remote_addr})" if name else f"{label} ({request.remote_addr})"
+
+
+@app.before_request
+def note_start():
+    g.t0 = time.time()
+
+
+@app.after_request
+def log_response(resp):
+    """Write down every error the app shows someone, and anything that was slow."""
+    try:
+        path, code = request.path, resp.status_code
+        problem = g.get("problem")
+        if not problem and code >= 400 and resp.is_json:
+            problem = (resp.get_json(silent=True) or {}).get("error")
+        if problem or (code >= 400 and code != 404):
+            # 4xx to a guest is the app saying no (limit reached, already queued); the rest are problems
+            level = logging.INFO if 400 <= code < 500 and not path.startswith("/admin") else logging.WARNING
+            log.log(level, "%s %s -> %s, told %s: %s", request.method, path, code, who(), problem or resp.status,
+                    extra={"every": request.method == "POST"})  # button presses are all kept; page refreshes repeat
+        took = time.time() - g.get("t0", time.time())
+        if took > 5:
+            log.info("slow: %s %s took %.1f seconds", request.method, path, took)
+    except Exception:
+        log.exception("couldn't log a response")
+    return resp
+
+
+@app.errorhandler(Exception)
+def crashed(e):
+    if isinstance(e, HTTPException):
+        return e
+    log.exception("%s %s crashed for %s: %s", request.method, request.path, who(), e)
+    msg = "Something went wrong. The details are in the jukebox log."
+    if isinstance(e, requests.RequestException):
+        msg = "Couldn't reach Spotify. Try again in a moment."
+    if "/api/" in request.path:
+        return jsonify(error=msg), 500
+    return Response(msg, status=500, mimetype="text/plain")
+
+
+def oops(msg):
+    """Back to the admin page with an error message, and a line in the log."""
+    g.problem = msg
+    return redirect(url_for("admin", msg=msg))
+
+
+def log_speaker(ip):
+    """Note what the speaker was doing when something failed (in the background, as it may not answer)."""
+    def look():
+        try:
+            log.warning("speaker state after that error: %s", sonos.describe(ip))
+        except Exception as e:
+            log.warning("speaker %s didn't answer: %s", ip, e)
+    threading.Thread(target=look, daemon=True).start()
+
+
 def guest_id():
     """A random id kept in each guest's browser cookie, so we know whose songs are whose."""
     if "gid" not in session:
@@ -210,6 +281,7 @@ def _token_request(data):
     r = requests.post("https://accounts.spotify.com/api/token", data=data,
                       headers={"Authorization": _basic_auth()}, timeout=15)
     if r.status_code != 200:
+        log.warning("Spotify login (%s) failed: %s %s", data.get("grant_type"), r.status_code, clean(r.text, 200))
         raise NotConnected(f"Spotify login failed ({r.status_code}): {r.text[:200]}")
     return r.json()
 
@@ -236,13 +308,32 @@ def access_token():
         return CFG["access_token"]
 
 
-def sp(method, path, **kw):
+def _spotify(method, path, **kw):
     headers = {"Authorization": f"Bearer {access_token()}"}
-    r = requests.request(method, API + path, headers=headers, timeout=15, **kw)
+    t0 = time.time()
+    try:
+        r = requests.request(method, API + path, headers=headers, timeout=15, **kw)
+    except requests.RequestException as e:
+        log.warning("Spotify %s %s: no answer after %.1f seconds: %s", method, path, time.time() - t0, type(e).__name__)
+        raise
+    if time.time() - t0 > 4:
+        log.info("slow: Spotify %s %s took %.1f seconds", method, path, time.time() - t0)
+    return r
+
+
+def sp(method, path, **kw):
+    r = _spotify(method, path, **kw)
     if r.status_code == 401:
         CFG["expires_at"] = 0
-        headers = {"Authorization": f"Bearer {access_token()}"}
-        r = requests.request(method, API + path, headers=headers, timeout=15, **kw)
+        r = _spotify(method, path, **kw)
+    if r.status_code >= 400:
+        try:
+            why = r.json()["error"]["message"]
+        except (ValueError, KeyError, TypeError):
+            why = r.text
+        wait = r.headers.get("Retry-After")
+        log.warning("Spotify %s %s: error %s %s%s", method, path, r.status_code, clean(why, 200),
+                    f" (asked us to wait {wait} seconds)" if wait else "")
     return r
 
 
@@ -379,7 +470,7 @@ def _lock_event(msg):
     LOCK["count"] += 1
     LOCK["last_fix"] = time.time()
     LOCK["event"] = {"t": time.time(), "msg": msg}
-    app.logger.warning("party lock: %s", msg)
+    log.warning("party lock: %s", msg)
 
 
 def watchdog():
@@ -429,7 +520,7 @@ def watchdog():
             if CFG["max_volume"]:
                 sonos.cap_volume(ip, int(CFG["max_volume"]))
         except Exception as e:
-            app.logger.warning("party lock: %s", e)
+            log.warning("party lock: %s", e)
 
 
 threading.Thread(target=watchdog, daemon=True).start()
@@ -570,7 +661,7 @@ def api_queue():  # read-only, so the TV screen works even with a guest PIN
         try:
             return jsonify(party_state(me))
         except Exception as e:  # speaker asleep / unreachable
-            app.logger.warning("sonos: %s", e)
+            log.warning("sonos: %s", e)
     try:
         tracks = [decorate(t, me) for t in playlist_tracks()]
     except NotConnected as e:
@@ -702,8 +793,8 @@ def api_add():
             if CFG["block_duplicates"] and (state["now"].get("uri") == uri or
                                             any(i["uri"] == uri for i in state["upcoming"])):
                 return jsonify(error="That song is already coming up."), 409
-        except Exception:
-            pass
+        except Exception as e:
+            log.warning("couldn't check for duplicates: %s", e)
     elif CFG["block_duplicates"] and any(t["uri"] == uri for t in playlist_tracks()):
         return jsonify(error="That song is already on the playlist."), 409
 
@@ -722,7 +813,7 @@ def api_add():
                 sonos.reclaim(ip, int(pos) - 1)
                 LOCK["pos"] = int(pos)
         except Exception as e:
-            app.logger.warning("sonos add: %s", e)
+            log.warning("sonos add: %s", e)
             warning = "Added to the playlist, but the speaker didn't answer."
 
     stamps.append(now)
@@ -732,6 +823,7 @@ def api_add():
                      "title": body.get("name", ""), "artists": body.get("artists", ""),
                      "image": body.get("image", "")}
         save_meta()
+    log.info("%s added %s - %s", who(), clean(body.get("artists"), 80), clean(body.get("name"), 80))
     return jsonify(ok=True, warning=warning)
 
 
@@ -742,7 +834,7 @@ def remove_everywhere(uri):
             cur = sonos.now_playing(CFG["room_ip"])["queue_pos"]
             sonos.remove(CFG["room_ip"], uri.split(":")[-1], after_index=cur)
         except Exception as e:
-            app.logger.warning("sonos remove: %s", e)
+            log.warning("sonos remove: %s", e)
     if r.status_code == 200:
         with meta_lock:
             META.pop(uri, None)
@@ -796,7 +888,7 @@ def api_vote():
                 if target:
                     sonos.move(CFG["room_ip"], mine["index"], target["index"])
         except Exception as e:
-            app.logger.warning("sonos vote move: %s", e)
+            log.warning("sonos vote move: %s", e)
     return jsonify(ok=True, voted=voted)
 
 
@@ -845,6 +937,7 @@ def admin_login():
         else:
             time.sleep(1)
             error = "Wrong PIN"
+        g.problem = error
     return render_template("login.html", error=error, creating=creating)
 
 
@@ -880,7 +973,7 @@ def admin_keys():
     cid = (request.form.get("client_id") or "").strip()
     secret = (request.form.get("client_secret") or "").strip()
     if not cid or not secret:
-        return redirect(url_for("admin", msg="Paste both the Client ID and the Client secret."))
+        return oops("Paste both the Client ID and the Client secret.")
     CFG.update(client_id=cid, client_secret=secret)
     save_config()
     return redirect(url_for("admin", msg="Spotify keys saved. Now log in to Spotify."))
@@ -902,13 +995,13 @@ def admin_finish_connect():
     qs = urllib.parse.parse_qs(urllib.parse.urlparse((request.form.get("url") or "").strip()).query)
     code, state = (qs.get("code") or [None])[0], (qs.get("state") or [None])[0]
     if not code:
-        return redirect(url_for("admin", msg="That link didn't contain a Spotify code. Try again."))
+        return oops("That link didn't contain a Spotify code. Try again.")
     if state != CFG.get("oauth_state"):
-        return redirect(url_for("admin", msg="That link is from an old attempt. Click Connect again."))
+        return oops("That link is from an old attempt. Click Connect again.")
     try:
         tok = _token_request({"grant_type": "authorization_code", "code": code, "redirect_uri": REDIRECT_URI})
     except NotConnected as e:
-        return redirect(url_for("admin", msg=str(e)))
+        return oops(str(e))
     CFG.update(access_token=tok["access_token"], refresh_token=tok.get("refresh_token"),
                expires_at=time.time() + tok.get("expires_in", 3600), oauth_state=None)
     save_config()
@@ -927,12 +1020,12 @@ def admin_playlist():
         r = sp("POST", "/me/playlists", json={"name": new_name, "public": False,
                                               "description": "Songs added from the Sonos Jukebox page"})
         if r.status_code not in (200, 201):
-            return redirect(url_for("admin", msg=f"Couldn't create playlist ({r.status_code})."))
+            return oops(f"Couldn't create playlist ({r.status_code}).")
         p = r.json()
     else:
         r = sp("GET", f"/playlists/{request.form.get('playlist_id')}", params={"fields": "id,name"})
         if r.status_code != 200:
-            return redirect(url_for("admin", msg="Couldn't open that playlist."))
+            return oops("Couldn't open that playlist.")
         p = r.json()
     CFG["playlist_id"], CFG["playlist_name"] = p["id"], p["name"]
     save_config()
@@ -969,7 +1062,9 @@ def admin_settings():
 @admin_required
 def admin_remove():
     r = remove_everywhere(request.form.get("uri"))
-    return redirect(url_for("admin", msg="Removed." if r.status_code == 200 else f"Couldn't remove it ({r.status_code})."))
+    if r.status_code != 200:
+        return oops(f"Couldn't remove it ({r.status_code}).")
+    return redirect(url_for("admin", msg="Removed."))
 
 
 @app.post("/admin/clear")
@@ -981,7 +1076,10 @@ def admin_clear():
         with meta_lock:
             META.clear()
             save_meta()
-    return redirect(url_for("admin", msg="Playlist emptied." if r.status_code in (200, 201) else f"Couldn't empty it ({r.status_code})."))
+    if r.status_code not in (200, 201):
+        return oops(f"Couldn't empty it ({r.status_code}).")
+    log.info("playlist emptied by %s", who())
+    return redirect(url_for("admin", msg="Playlist emptied."))
 
 
 @app.post("/admin/disconnect")
@@ -998,9 +1096,12 @@ def admin_rooms():
     try:
         CFG["rooms"] = sonos.discover()
     except Exception as e:
-        return redirect(url_for("admin", msg=f"Couldn't search for speakers: {e}"))
+        return oops(f"Couldn't search for speakers: {e}")
     save_config()
-    return redirect(url_for("admin", msg=f"Found {len(CFG['rooms'])} speakers." if CFG["rooms"] else "No speakers found."))
+    if not CFG["rooms"]:
+        return oops("No speakers found.")
+    log.info("found speakers: %s", ", ".join(f"{r['name']} ({r['ip']})" for r in CFG["rooms"]))
+    return redirect(url_for("admin", msg=f"Found {len(CFG['rooms'])} speakers."))
 
 
 @app.post("/admin/room")
@@ -1008,25 +1109,30 @@ def admin_rooms():
 def admin_room():
     ip = request.form.get("room_ip")
     room = next((r for r in CFG["rooms"] if r["ip"] == ip), None)
-    if room:
-        CFG["room_ip"], CFG["room_name"] = room["ip"], room["name"]
-        CFG["party_on"] = False
-        save_config()
-    return redirect(url_for("admin", msg=f"Party room: {room['name']}." if room else "Pick a speaker."))
+    if not room:
+        return oops("Pick a speaker.")
+    CFG["room_ip"], CFG["room_name"] = room["ip"], room["name"]
+    CFG["party_on"] = False
+    save_config()
+    log.info("party room set to %s (%s), party mode off", room["name"], room["ip"])
+    return redirect(url_for("admin", msg=f"Party room: {room['name']}."))
 
 
 @app.post("/admin/party/start")
 @admin_required
 def admin_party_start():
     if not (CFG["room_ip"] and CFG["playlist_id"]):
-        return redirect(url_for("admin", msg="Choose a playlist and a speaker first."))
+        return oops("Choose a playlist and a speaker first.")
     try:
         sonos.start_party(CFG["room_ip"], CFG["playlist_id"], start_volume())
     except Exception as e:
-        return redirect(url_for("admin", msg=f"The speaker didn't start: {e}"))
+        log.exception("starting the party in %s failed: %s", CFG["room_name"], e)
+        log_speaker(CFG["room_ip"])
+        return oops(f"The speaker didn't start: {e}")
     CFG["party_on"] = True
     save_config()
     LOCK.update(members=None, pos=1, loop_t=0)
+    log.info("party started in %s with playlist %s", CFG["room_name"], CFG["playlist_name"])
     return redirect(url_for("admin", msg=f"Party started in {CFG['room_name']}! 🎉"))
 
 
@@ -1035,14 +1141,15 @@ def admin_party_start():
 def admin_party_resume():
     """Turn party mode on without touching what's already in the speaker's queue."""
     if not CFG["room_ip"]:
-        return redirect(url_for("admin", msg="Choose a speaker first."))
+        return oops("Choose a speaker first.")
     CFG["party_on"] = True
     save_config()
     LOCK.update(members=None, loop_t=0)
+    log.info("party mode on in %s, keeping the current queue", CFG["room_name"])
     try:
         sonos.keep_repeating(CFG["room_ip"])
     except Exception as e:
-        app.logger.warning("sonos repeat: %s", e)
+        log.warning("sonos repeat: %s", e)
     return redirect(url_for("admin", msg="Party mode is on. New songs go straight to the speaker."))
 
 
@@ -1051,6 +1158,7 @@ def admin_party_resume():
 def admin_party_stop():
     CFG["party_on"] = False
     save_config()
+    log.info("party mode off")
     return redirect(url_for("admin", msg="Party mode off. Songs are only added to the playlist now."))
 
 
@@ -1058,6 +1166,7 @@ def admin_party_stop():
 @admin_required
 def admin_restart():
     """Restart the jukebox app. Gunicorn starts a fresh copy within a few seconds."""
+    log.info("restart asked for by %s", who())
     threading.Timer(1.0, lambda: os._exit(3)).start()
     return jsonify(ok=True)
 
@@ -1097,7 +1206,47 @@ def admin_control():
         sonos.control(ip, body.get("action"), body.get("value"))
         return jsonify(ok=True, now=_np_view(CFG["room_ip"]))
     except Exception as e:
+        log.warning("%s in %s failed: %s", clean(body.get("action"), 20), CFG["room_name"], e)
+        log_speaker(CFG["room_ip"])
         return jsonify(error=str(e)), 502
+
+
+# ---------- the log ----------
+client_reports = {}  # ip -> [timestamps]
+
+
+@app.post("/api/client-log")
+def client_log():
+    """Errors that happened in someone's browser (sent by static/report.js)."""
+    ip, now = request.remote_addr, time.time()
+    stamps = [t for t in client_reports.get(ip, []) if now - t < 600]
+    body = request.get_json(silent=True)
+    body = body if isinstance(body, dict) else {}
+    if body.get("message") and len(stamps) < 20:  # nobody gets to flood the log
+        client_reports[ip] = stamps + [now]
+        log.warning("browser error for %s on %s at %s: %s [%s]", who(), clean(body.get("page"), 40),
+                    clean(body.get("at"), 10), clean(body.get("message")), clean(request.user_agent.string, 120))
+    return "", 204
+
+
+@app.get("/admin/logs")
+@admin_required
+def admin_logs():
+    show_all = bool(request.args.get("all"))
+    return render_template("logs.html", entries=jukebox_log.entries(not show_all), show_all=show_all, version=VERSION)
+
+
+@app.get("/admin/logs/download")
+@admin_required
+def admin_logs_download():
+    return Response(jukebox_log.full_text(), mimetype="text/plain",
+                    headers={"Content-Disposition": "attachment; filename=jukebox-log.txt"})
+
+
+log.info("jukebox %s started: Python %s, SoCo %s, port %s, Spotify %s, room %s (%s), party mode %s, party lock %s",
+         VERSION, platform.python_version(), sonos.soco.__version__, PORT,
+         "connected" if CFG["refresh_token"] else "not connected", CFG["room_name"], CFG["room_ip"],
+         "on" if CFG["party_on"] else "off", "on" if CFG["lock_on"] else "off")
 
 
 if __name__ == "__main__":

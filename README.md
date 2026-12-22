@@ -75,6 +75,10 @@ To use several speakers, group them in the Sonos app first, then choose any spea
 - **If you want to play something else yourself,** turn off the party lock in Settings, or press **Stop party mode**.
 - **Your data stays at home.** Everything is stored in the `/data` folder on your own server. Nothing is sent anywhere except Spotify, using your own developer app.
 
+## If something goes wrong
+
+Open **Log** at the top of the admin page. It shows the errors people were shown, speaker and Spotify problems, and errors from guests' browsers. **Everything** adds normal events such as songs added and parties started. The same log is in `/data/logs/jukebox.log` and `docker logs`. It includes guests' names and IP addresses, so check it before you post it anywhere. PINs, keys and Spotify logins are blanked out.
+
 ## Settings
 
 | Variable | Default | What it does |
