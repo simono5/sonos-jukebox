@@ -24,12 +24,14 @@ It runs on your own Unraid server, NAS, Raspberry Pi or Windows PC, using Spotif
 - Tap **👍 Bump** to vote a song up the queue. The most votes plays first.
 - Send **emoji reactions** that float up the TV, with a live count for the song that's on.
 - Leave a **comment** with your song. When it plays, the comment gets its moment on the TV, then bounces around the screen with your name on it, shrinking until it settles in the corner. The host sets how long it bounces. It dresses up for the season (snow and fairy lights at Christmas, slime at Halloween) and takes its colour from the album cover.
+- A quick **picture guide** pops up the first time someone opens the jukebox. The **?** button brings it back.
 - See the **party recap**: the song of the night and a chart of the crowd's favourites, ranked by emoji and votes, with an **Again** button to ask for them once more.
 
 **For the host**
 - Play, pause, skip and volume from the jukebox page. Only you see these.
 - **Party lock**, volume cap, starting volume, guest PIN, family-friendly mode and a limit on songs per person.
 - Let guests **vote to skip** a song, if you want to. You choose how many it takes.
+- **Start a brand new party** wipes the slate clean: loved songs, recaps, votes and comments all go, and the playlist too if you like.
 - Songs guests add are saved to a Spotify playlist, and you can save a whole party as its own playlist.
 - A clear **log page** for when something isn't right.
 

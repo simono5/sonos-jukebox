@@ -551,3 +551,50 @@ def test_comment_time_is_set_by_the_host(w):
     assert w.app.CFG["comment_secs"] == 300
     w.start(T[0])
     assert w.phone().get("/api/queue").get_json()["comment_secs"] == 300
+
+
+def _last_party(w):
+    w.start(T[0])
+    w.add(w.phone(), T[1])
+    w.phone().post("/api/vote", json={"uri": T[1]})
+    w.app.HISTORY.add({"uri": T[0], "title": "x", "artists": "y", "image": "", "reactions": 3})
+    assert w.phone().get("/api/loved").get_json()["songs"]
+
+
+def test_a_brand_new_party_forgets_the_last_one(w):
+    _last_party(w)
+    before = w.phone().get("/api/queue").get_json()["party_id"]
+    assert "Brand" in w.host.post("/admin/party/new", data={"empty_playlist": "on"}).location
+    assert w.titles() == [] and w.spotify.playlist == [] and not w.app.META and w.app.CFG["party_on"]
+    assert w.phone().get("/api/loved").get_json()["songs"] == [] and w.phone().get("/api/recap").get_json() == {"empty": True}
+    assert w.app.party.History(w.app.HISTORY.path).parties == []  # still gone after a restart
+    assert len(w.app.party.History(w.app.HISTORY.path + ".old").parties) == 1  # but there's a spare copy
+    assert w.phone().get("/api/queue").get_json()["party_id"] != before
+    assert w.add(w.phone(), T[2]).get_json()["ok"] and w.titles() == ["Take On Me"] and w.speaker.state == "PLAYING"
+
+
+def test_a_brand_new_party_can_keep_the_playlist(w):
+    _last_party(w)
+    w.host.post("/admin/party/new")
+    w.fresh()
+    assert w.spotify.playlist == [T[0], T[1]] and len(w.titles()) == 2 and w.speaker.state == "PLAYING"
+    assert w.phone().get("/api/loved").get_json()["songs"] == [] and w.phone().get("/api/queue").get_json()["upcoming"][0]["votes"] == 0
+
+
+def test_a_brand_new_party_changes_nothing_if_spotify_says_no(w):
+    _last_party(w)
+    w.spotify.blocked.add("playlist")
+    assert "nothing" in w.host.post("/admin/party/new", data={"empty_playlist": "on"}).location
+    assert len(w.titles()) == 2 and w.phone().get("/api/loved").get_json()["songs"]
+
+
+def test_only_the_host_can_start_a_brand_new_party(w):
+    _last_party(w)
+    w.phone().post("/admin/party/new", data={"empty_playlist": "on"})
+    assert w.phone().get("/api/loved").get_json()["songs"]
+
+
+def test_the_guide_has_its_pictures(w):
+    page = w.phone().get("/").get_data(as_text=True)
+    pics = re.findall(r"/static/guide/\w+\.webp\?v=\w{10}", page)
+    assert len(pics) == 5 and all(len(w.phone().get(p).data) > 2000 for p in pics)

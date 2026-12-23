@@ -53,6 +53,15 @@ class History:
                 return list(self.parties[-1]["songs"])
             return []
 
+    def forget(self):
+        """Start with a clean slate. The old parties are kept in one spare file, in case that was a mistake."""
+        with self.lock:
+            if self.parties:
+                self._save()
+                os.replace(self.path, self.path + ".old")
+            self.parties.clear()
+            self._save()
+
     def loved(self, most=12):
         """The favourites from every party there's been, topped up with the latest songs played."""
         with self.lock:

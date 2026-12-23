@@ -8,7 +8,7 @@
 <div class=wrap id=wrap>
   <header class=top>
     <div><h1><span id=logo>🎵</span> Jukebox</h1>{% if playlist_name %}<p class=sub>Adding to <b>{{ playlist_name }}</b></p>{% endif %}</div>
-    {% if not needs_pin and ready %}<button class=hello id=hello onclick="askName()"></button>{% endif %}
+    {% if not needs_pin and ready %}<div class=topbtns><button class="hello howto" onclick="openGuide()" aria-label="How it works">?</button><button class=hello id=hello onclick="askName()"></button></div>{% endif %}
   </header>
 
 {% if needs_pin %}
@@ -76,6 +76,13 @@
   <button class=msend id=msend>Send to the big screen</button>
   <button type=button class="ghost mdel" id=mdel onclick="saveMsg('')">Remove comment</button>
 </form></div>
+<div class=sheet id=gsheet role=dialog aria-modal=true aria-labelledby=gtitle><div class="box mbox gbox"><i class=grab></i>
+  <button type=button class=x onclick="closeSheet()" aria-label="Close the guide" data-icon=x></button>
+  <h3 id=gtitle tabindex=-1>How the jukebox works</h3>
+  <div class=gsteps id=gsteps tabindex=0 role=group aria-label="Guide, swipe for more"></div>
+  <div class=gdots id=gdots aria-hidden=true></div>
+  <div class=gnav><button type=button class=ghost id=gback>Back</button><button type=button id=gnext>Next</button></div>
+</div></div>
 <div id=snack class=snack role=status><img id=snimg alt=""><div class=meta><div class=t id=sntitle></div><div class=a id=snsub></div></div><button class=small id=snbtn>💬 Leave a comment</button><i id=sntime></i></div>
 <div id=toast class=toast role=status></div>
 
@@ -84,6 +91,7 @@
 <script src="{{ asset('themes.js') }}"></script>
 <script src="{{ asset('bubble.js') }}"></script>
 <script>Theme.apply({{ theme|tojson }});
-const OPT={{ {'admin': is_admin, 'noExplicit': block_explicit, 'noRepeats': block_duplicates, 'claude': claude, 'comments': dedications, 'emoji': reactions, 'name': name}|tojson }};</script>
-{% if not needs_pin and ready %}<script src="{{ asset('guest.js') }}"></script>{% endif %}
+const OPT={{ {'admin': is_admin, 'noExplicit': block_explicit, 'noRepeats': block_duplicates, 'claude': claude, 'comments': dedications, 'emoji': reactions, 'name': name, 'skip': skip_votes}|tojson }};</script>
+{% if not needs_pin and ready %}<script src="{{ asset('guest.js') }}"></script>
+<script>const GUIDE_PICS={{ guide_pics|tojson }};</script><script src="{{ asset('guide.js') }}"></script>{% endif %}
 </body></html>

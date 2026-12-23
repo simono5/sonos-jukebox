@@ -273,7 +273,9 @@ function show(v){const top=v===view;if(top&&v==='s'&&document.body.classList.con
 let alertT,missed=0,wasOn=null;
 async function loadQueue(){let n;try{n=await api('/api/queue')}catch(e){return}
   if(n.error&&Q&&!Q.error&&++missed<8)return;  // a blip: keep showing what we had
-  if(!n.error)missed=0;Q=n;if(Q.theme)Theme.apply(Q.theme);renderNow();renderSoon();
+  if(!n.error)missed=0;
+  if(Q&&n.party_id!==undefined&&Q.party_id!==undefined&&n.party_id!==Q.party_id){R=null;added.clear();loadLoved();if(view==='r')loadRecap(0)}  // a brand new party
+  Q=n;if(Q.theme)Theme.apply(Q.theme);renderNow();renderSoon();
   const on=Q.now&&Q.now.uri;if(wasOn!==null&&on!==wasOn&&view==='s'&&!document.body.classList.contains('searching'))loadLoved();wasOn=on||null;
   if(view==='r'&&R&&!R.back)loadRecap(0);
   if(Q.alert&&Q.alert.t!==alertT){if(alertT!==undefined)toast(Q.alert.msg);alertT=Q.alert.t}else if(!Q.alert&&alertT===undefined)alertT=null;

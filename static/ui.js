@@ -42,6 +42,6 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape')closeSheet()});
 document.querySelectorAll('.sheet').forEach(s=>{const box=s.firstElementChild;let y0=null,dy=0;
   s.addEventListener('click',e=>{if(e.target===s)closeSheet()});
   // pull it down by the handle to put it away
-  box.addEventListener('touchstart',e=>{y0=box.scrollTop<=0&&!e.target.closest('input,textarea,.chips')?e.touches[0].clientY:null;dy=0},{passive:true});
+  box.addEventListener('touchstart',e=>{y0=box.scrollTop<=0&&!e.target.closest('input,textarea,.chips,.gsteps')?e.touches[0].clientY:null;dy=0},{passive:true});
   box.addEventListener('touchmove',e=>{if(y0===null)return;dy=Math.max(0,e.touches[0].clientY-y0);if(dy>6&&box.scrollTop<=0){box.style.transition='none';box.style.transform=`translateY(${dy}px)`}},{passive:true});
   box.addEventListener('touchend',()=>{if(y0===null)return;box.style.transition='';if(dy>110)closeSheet();else box.style.transform='';y0=null})});

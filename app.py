@@ -80,7 +80,7 @@ import party
 import sonos_ctl as sonos
 from jukebox_log import clean, log
 
-VERSION = "1.9"
+VERSION = "1.10"
 
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
 PORT = int(os.environ.get("PORT", 8185))
@@ -121,6 +121,7 @@ DEFAULTS = {
     "room_ip": None,
     "room_name": None,
     "party_on": False,
+    "party_id": 0,  # changes with each brand new party, so open pages know to forget the last one
     "guest_url": "",
     "lock_on": True,
     "max_volume": 0,
@@ -1183,15 +1184,18 @@ def guest_link():
     return f"http://{ip}:{PORT}/" if ip else request.host_url
 
 
+GUIDE = ("add", "comment", "bump", "react", "recap")  # the pictures in the guide, in static/guide
+
+
 @app.route("/")
 def index():
     guest_id()
     return render_template("guest.html", needs_pin=not guest_allowed(), pin=request.args.get("pin"),
                            reactions=party.REACTIONS, dedications=CFG["dedications"],
-                           playlist_name=CFG["playlist_name"], name=guest_name(),
+                           playlist_name=CFG["playlist_name"], name=guest_name(), skip_votes=int(CFG["skip_votes"] or 0),
                            ready=bool(CFG["refresh_token"] and CFG["playlist_id"]),
                            block_explicit=CFG["block_explicit"], block_duplicates=CFG["block_duplicates"],
-                           claude=bool(CFG["claude_key"]), theme=theme_now(), is_admin=bool(is_admin()))
+                           claude=bool(CFG["claude_key"]), theme=theme_now(), guide_pics={k: asset(f"guide/{k}.webp") for k in GUIDE}, is_admin=bool(is_admin()))
 
 
 @app.route("/tv")
@@ -1315,7 +1319,7 @@ def api_queue():  # read-only, so the TV screen works even with a guest PIN
     me = guest_id()
     if party_on():
         try:
-            return jsonify(dict(party_state(me), theme=theme_now(), comment_secs=CFG["comment_secs"]))
+            return jsonify(dict(party_state(me), theme=theme_now(), comment_secs=CFG["comment_secs"], party_id=CFG["party_id"]))
         except Exception as e:  # speaker asleep / unreachable: the pages keep showing what they had
             log.warning("sonos: %s", e)
             return jsonify(error=f"Can't reach the {CFG['room_name']} speaker just now.", speaker=True), 503
@@ -1325,7 +1329,7 @@ def api_queue():  # read-only, so the TV screen works even with a guest PIN
         return jsonify(error=str(e)), 503
     except SpotifyBusy:
         return jsonify(error=busy_message("playlist")), 503
-    return jsonify(party=False, tracks=tracks, playlist_name=CFG["playlist_name"], theme=theme_now())
+    return jsonify(party=False, tracks=tracks, playlist_name=CFG["playlist_name"], theme=theme_now(), party_id=CFG["party_id"])
 
 
 def known_songs(q):
@@ -2029,6 +2033,48 @@ def admin_party_start():
     log.info("party started in %s with playlist %s", CFG["room_name"], CFG["playlist_name"])
     return redirect(url_for("admin", msg=f"Party started in {CFG['room_name']}! 🎉" if not empty or waiting else
                             f"{CFG['room_name']} is ready! 🎉 The music starts with the first song someone adds."))
+
+
+@app.post("/admin/party/new")
+@admin_required
+def admin_party_new():
+    """A brand new party: nothing carries over from the ones before. The playlist is only emptied if the host asks."""
+    if not (CFG["room_ip"] and CFG["playlist_id"]):
+        return oops("Choose a playlist and a speaker first.")
+    wipe = bool(request.form.get("empty_playlist"))
+    try:
+        if wipe:
+            status = sp("PUT", f"/playlists/{CFG['playlist_id']}/items", json={"uris": []}).status_code
+            if status not in (200, 201):
+                raise SpotifyBusy("playlist")
+        empty = wipe or not playlist_tracks()
+    except (SpotifyBusy, NotConnected, requests.RequestException):
+        if wipe:  # stop before anything's been changed
+            log.warning("new party: Spotify wouldn't empty the playlist")
+            return oops("Spotify wouldn't empty the playlist, so nothing has been changed. Try again in a few minutes.")
+        empty = False  # can't tell from here, but Sonos can fetch the playlist itself
+    playlist_changed()
+    forget_pending()
+    try:
+        with sonos.busy_lock:
+            sonos.start_party(CFG["room_ip"], CFG["playlist_id"], start_volume(), empty=empty)
+    except Exception as e:
+        log.exception("starting a new party in %s failed: %s", CFG["room_name"], e)
+        log_speaker(CFG["room_ip"])
+        return oops(("The playlist is empty now, but the" if wipe else "The") + f" speaker didn't start: {e}")
+    SONG.update(uri=None, since=0, noted=False, votes=0, reactions=0, emoji={})
+    HISTORY.forget()
+    with meta_lock:  # who added what, votes and comments
+        META.clear()
+        save_meta()
+    recent_adds.clear()
+    LOCK.update(members=None, pos=1, loop_t=0, elapsed=(0, 0), size=0, count=0, event=None)
+    SKIP.update(uri=None, gids=set())
+    CFG.update(party_on=True, party_id=int(time.time() * 1000))
+    save_config()
+    log.info("brand new party started in %s by %s, playlist %s", CFG["room_name"], who(), "emptied" if wipe else "kept")
+    return redirect(url_for("admin", msg=f"Brand new party in {CFG['room_name']}! 🎉 " + (
+        "The music starts with the first song someone adds." if empty else "It's playing from the playlist.")))
 
 
 @app.post("/admin/party/resume")
