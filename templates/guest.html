@@ -50,7 +50,7 @@
   <section id=viewR class=view hidden aria-label=Recap></section>
   </main>
 {% endif %}
-<footer class=foot>{% if is_admin %}<a href="/tv">Party screen</a> · {% endif %}<a href="/admin">Admin</a></footer>
+{% if is_admin %}<footer class=foot><a href="/tv">Party screen</a> · <a href="/admin">Admin</a></footer>{% endif %}
 </div>
 
 {% if not needs_pin and ready %}

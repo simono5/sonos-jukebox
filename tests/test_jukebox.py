@@ -611,3 +611,12 @@ def test_guests_through_a_tunnel_have_their_own_limits(w):
     assert w.add(a, T[3]).status_code == 429
     c, d = w.phone(), w.phone()  # on the Wi-Fi it still goes by address, so clearing cookies doesn't help
     assert w.add(c, T[4]).status_code == 200 and w.add(d, T[5]).status_code == 429
+
+
+def test_only_the_host_sees_links_to_admin_and_the_tv(w):
+    for pin in ("", "99"):  # on the PIN page as well
+        w.app.CFG["guest_pin"] = pin
+        page = w.phone().get("/").get_data(as_text=True)
+        assert 'href="/admin' not in page and 'href="/tv' not in page
+    page = w.host.get("/").get_data(as_text=True)
+    assert 'href="/admin' in page and 'href="/tv' in page
