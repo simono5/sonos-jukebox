@@ -208,7 +208,7 @@ HISTORY = party.History(os.path.join(DATA_DIR, "history.json"))
 REACTIONS = party.Reactions()
 
 
-recent_adds = {}  # ip -> [timestamps], for the hourly limit
+recent_adds = {}  # phone_id -> [timestamps], for the hourly limit
 add_lock = threading.Lock()
 search_cache = {}  # query -> (time, result)
 
@@ -354,6 +354,13 @@ def guest_id():
         session["gid"] = secrets.token_hex(8)
     session.permanent = True
     return session["gid"]
+
+
+def phone_id():
+    """Whose turn a limit counts against. Usually the phone's address on the Wi-Fi. Through a Cloudflare tunnel
+    everybody shares one address, so there it's the phone's own cookie. PIN guesses always go by address."""
+    ip = request.remote_addr
+    return f"{ip} {guest_id()}" if "Cf-Ray" in request.headers else ip
 
 
 def guest_name():
@@ -1471,7 +1478,7 @@ def api_ask():
     q = clean(payload().get("q"), 200)
     if len(q) < 2:
         return jsonify(error="Type what you're in the mood for first."), 400
-    key, now, ip = (q.lower(), CFG["block_explicit"]), time.time(), request.remote_addr
+    key, now, ip = (q.lower(), CFG["block_explicit"]), time.time(), phone_id()
     hit = ask_cache.get(key)
     if hit and now - hit[0] < 3600:
         return jsonify(q=q, songs=hit[1])
@@ -1549,7 +1556,7 @@ def api_add():
     if not re.match(r"^spotify:track:[A-Za-z0-9]{1,40}$", uri):
         return jsonify(error="That isn't a song."), 400
 
-    phone, now = request.remote_addr, time.time()
+    phone, now = phone_id(), time.time()
     stamps = [t for t in recent_adds.get(phone, []) if now - t < 3600]
     limit = 0 if is_admin() else int(CFG["max_per_hour"] or 0)  # it's the host's party
     if limit and len(stamps) >= limit:

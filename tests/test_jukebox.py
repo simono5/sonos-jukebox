@@ -598,3 +598,16 @@ def test_the_guide_has_its_pictures(w):
     page = w.phone().get("/").get_data(as_text=True)
     pics = re.findall(r"/static/guide/\w+\.webp\?v=\w{10}", page)
     assert len(pics) == 5 and all(len(w.phone().get(p).data) > 2000 for p in pics)
+
+
+def test_guests_through_a_tunnel_have_their_own_limits(w):
+    w.app.CFG.update(max_per_hour=1)
+    w.start(T[0])
+    a, b = w.phone(), w.phone()
+    for c in (a, b):
+        c.environ_base["HTTP_CF_RAY"] = "x"
+        c.get("/")
+    assert w.add(a, T[1]).status_code == 200 and w.add(b, T[2]).status_code == 200
+    assert w.add(a, T[3]).status_code == 429
+    c, d = w.phone(), w.phone()  # on the Wi-Fi it still goes by address, so clearing cookies doesn't help
+    assert w.add(c, T[4]).status_code == 200 and w.add(d, T[5]).status_code == 429
