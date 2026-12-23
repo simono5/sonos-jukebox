@@ -46,12 +46,11 @@ balloon1:balloon('#ff5d73'),balloon2:balloon('#4cc9f0'),balloon3:balloon('#ffd16
 cake:`<rect x="14" y="58" width="72" height="34" rx="6" fill="#ff9ec0"/><path d="M14 64q9 12 18 0 9 12 18 0 9 12 18 0 9 12 18 0v-4a6 6 0 0 0-6-6H20a6 6 0 0 0-6 6z" fill="#fff"/>${[30,50,70].map((x,i)=>`<rect x="${x-3}" y="34" width="6" height="22" fill="${['#4cc9f0','#ffd166','#7ae582'][i]}"/><path d="M${x} 18q7 9 0 14-7-5 0-14z" fill="#ff9f1c"/>`).join('')}${eyes(42,58,78)}${smile(50,83,5)}`,
 bear:`<circle cx="28" cy="30" r="12" fill="#a56b3d"/><circle cx="72" cy="30" r="12" fill="#a56b3d"/><path d="M22 100c0-20 12-26 28-26s28 6 28 26z" fill="#a56b3d"/><circle cx="50" cy="50" r="28" fill="#b97a48"/><ellipse cx="50" cy="60" rx="13" ry="10" fill="#f1d3b0"/>${eyes(39,61,46,3.200)}<ellipse cx="50" cy="55" rx="4.500" ry="3.200" fill="#2b2230"/>${smile(50,61,5)}<path d="M36 26L50-2l14 28z" fill="#4cc9f0"/><path d="M42 14l14 6M39 21l20 5" stroke="#fff" stroke-width="3"/><circle cx="50" cy="1" r="5" fill="#ffd166"/>`,
 fizz:`<path d="M34 6h32l-3 30c-1 12-6 18-13 18s-12-6-13-18z" fill="#dff3ff" opacity=".85"/><path d="M36 20h28l-2 16c-1 10-6 15-12 15s-11-5-12-15z" fill="#ffd94a"/><path d="M50 54v32M34 92q16-10 32 0z" stroke="#dff3ff" stroke-width="5" fill="#dff3ff" stroke-linecap="round"/>${eyes(44,56,32)}${smile(50,38,5)}`,
-clock:`<circle cx="50" cy="54" r="38" fill="#f5c451"/><circle cx="50" cy="54" r="31" fill="#fff"/><path d="M26 20L12 32M74 20l14 12" stroke="#f5c451" stroke-width="9" stroke-linecap="round"/><path d="M50 54V30M50 54l-7-16" stroke="#2b2230" stroke-width="4" stroke-linecap="round"/>${eyes(39,61,58)}${smile(50,66,8)}`,
 conf1:conf('#ff5d73'),conf2:conf('#4cc9f0'),conf3:conf('#ffd166'),conf4:conf('#7ae582')
 };
 const WIDE={sleigh:'0 0 200 80'};
 const THEMES={
-newyear:{greet:'Happy New Year!',accent:'#ffd166',gold:'#8ee3ff',bg:'#0b0d1c',glow:['#3a2f7a','#7a5a12'],fall:['conf1','conf2','conf3','conf4'],chars:['fizz','clock','bear'],line:['lights','#ffd166','#fff','#8ee3ff'],fireworks:1,
+newyear:{greet:'Happy New Year!',accent:'#ffd166',gold:'#8ee3ff',bg:'#0b0d1c',glow:['#3a2f7a','#7a5a12'],fall:['conf1','conf2','conf3','conf4'],chars:['fizz','bear'],line:['lights','#ffd166','#fff','#8ee3ff'],fireworks:1,
   ideas:['New Year countdown bangers','Songs for just after midnight','Best songs to sing arm in arm','Disco classics']},
 valentines:{greet:"Happy Valentine's Day!",accent:'#ff7a9c',gold:'#ffc2d4',bg:'#1a0a14',glow:['#7a1238','#4a1050'],fall:['heart1','heart2'],up:1,chars:['cupid','bear','rose'],line:['bunting','#ff4d78','#ff9ec0','#fff'],
   ideas:['Best love songs ever','80s power ballads','Slow dance songs','Songs for the happily single']},
@@ -154,7 +153,7 @@ function apply(th){
   if(tv){
     const side=document.querySelector('.side');
     if(side){const gr=el('div','tgreet',pic(t.chars[0],'tchar')+'<span></span>');gr.querySelector('span').textContent=words;side.prepend(gr)}
-    const k=el('div','tpeek',pic(t.chars[1],'tchar'));k.style.left='46vw';layer.appendChild(k);
+    if(name!=='newyear'){const k=el('div','tpeek',pic(t.chars[1],'tchar'));k.style.left='46vw';layer.appendChild(k)}  // New Year has its clock there
     if(move){let i=0;const walk=()=>passBy(t.chars[i++%t.chars.length]);setTimeout(()=>{if(cur&&cur.name===name)t.fly?flyBy():walk()},4000);
       timers.push(setInterval(walk,38000));if(t.fly)timers.push(setInterval(flyBy,75000));if(t.fireworks)timers.push(setInterval(firework,2600))}
   }else{

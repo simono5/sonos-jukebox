@@ -19,10 +19,11 @@ setInterval(tick,1000);
 
 /* a guest's comment: centre stage, then bouncing and shrinking, then parked bottom right until the song ends.
    Up next gives up a couple of rows to make room for it */
+const ny=()=>!!document.querySelector('#dclock.on');  // the New Year clock needs some room as well
 let bubSecs=20,bub=null,bubKey='',trialT=0;
 function message(key,text,by,on=true){if(trialT)return;if(key===bubKey){if(bub)bub.speed=on?1:.12;return}
   bubKey=key;if(bub){bub.stop();bub=null}if(!key)return;show(text,by)}
-function show(text,by){bub=new Bubble($('#bubbles'),{still:!Theme.moving(),art:lastArt,scale:.72,bounce:bubSecs,slot:(W,H)=>({right:W*.955,bottom:H*.965,w:W*.385,h:H*.175}),corner:()=>Theme.celebrate(5)});bub.set(text,by);bub.reveal()}
+function show(text,by){bub=new Bubble($('#bubbles'),{still:!Theme.moving(),art:lastArt,scale:.72,bounce:bubSecs,slot:(W,H)=>({right:W*.955,bottom:H*.965,w:W*(ny()?.32:.385),h:H*.175}),corner:()=>Theme.celebrate(5)});bub.set(text,by);bub.reveal()}
 function trial(t){if(!t||t.t===trialT)return;clearTimeout(window._tt);trialT=t.t;if(bub)bub.stop();show(t.msg,t.by);load();
   window._tt=setTimeout(()=>{trialT=0;if(bub)bub.stop();bub=null;bubKey='';load()},(bubSecs+65)*1000)}
 let lastTrial=null;
@@ -49,7 +50,7 @@ async function load(){let d;try{d=await (await fetch('/api/queue')).json()}catch
   const S=$('#side').classList,wasQuiet=S.contains('quiet');S.toggle('quiet',ups.length<3);S.toggle('nobody',!ups.length);
   const ask=ups.length?'Scan to add songs and 👍 bump them up':'The next song is yours.<br>Scan to pick it';if($('#ask')._t!==ask){$('#ask')._t=ask;$('#ask').innerHTML=ask}
   // only redraw "Up next" when it actually changes. Rows slide to their new places
-  const top=ups.slice(0,(document.querySelector('.tgreet')?5:6)-(bub?2:0)),sig=JSON.stringify([top.map(t=>[t.uri,t.by]),ups.map(t=>t.votes)]);
+  const top=ups.slice(0,(document.querySelector('.tgreet')?5:6)-(bub?2:ny()?1:0)),sig=JSON.stringify([top.map(t=>[t.uri,t.by]),ups.map(t=>t.votes)]);
   if(sig!==window._upSig){const was=window._votes||{},bumped=window._upSig===undefined?null:ups.find(t=>t.votes>(was[t.uri]??1e9));window._votes=Object.fromEntries(ups.map(t=>[t.uri,t.votes||0]));window._upSig=sig;
     if(bumped)say(`👍 <b>${title(bumped.name)}</b> just got bumped!`);const keys=keyed(top);
     glide($('#up'),()=>{$('#up').innerHTML=top.map((t,i)=>`<div class="q${bumped&&bumped.uri===t.uri?' up':''}" data-k="${esc(keys[i])}"><div class=n>${i+1}</div>${cover(t.image)}<div class=m><div class=t>${title(t.name)}</div><div class=a>${t.by?'<b>'+esc(t.by)+'</b> · ':''}${esc(t.artists)}</div></div>${t.votes?`<div class=v>👍 ${t.votes}</div>`:''}</div>`).join('')})}
@@ -67,18 +68,6 @@ async function beat(){if(document.hidden)return;let d;try{d=await (await fetch('
     f.style.left=4+Math.random()*88+'vw';f.style.setProperty('--dx',(Math.random()*16-8)+'vw');f.style.setProperty('--r',(Math.random()*50-25)+'deg');
     document.body.appendChild(f);setTimeout(()=>f.remove(),5100)},i*110))}
 setInterval(beat,1500);
-
-/* New Year's Eve: a countdown from ten to midnight. /tv?countdown=20 rehearses the last 20 seconds */
-const rehearse=+new URLSearchParams(location.search).get('countdown')||0,rehearseAt=Date.now()+rehearse*1000;
-let partied=false;
-function newYear(){const c=$('#count'),now=new Date();let left;
-  if(rehearse)left=(rehearseAt-Date.now())/1000;
-  else{const y=now.getMonth()===11?now.getFullYear()+1:now.getFullYear();left=(new Date(y,0,1)-now)/1000}
-  if(left>600||left<-90){if(c.style.display!=='none'&&c.style.display)c.style.display='none';return}
-  c.style.display='flex';
-  if(left<=0){if(!partied){partied=true;c.className='done';c.textContent='Happy New Year!';Theme.celebrate(60)}}
-  else{const s=Math.ceil(left);c.className=s<=10?'big':'small';document.body.classList.toggle('counting',s>10);c.textContent=s<=10?s:'🎆 '+Math.floor(s/60)+':'+String(s%60).padStart(2,'0')+' to midnight'}}
-setInterval(newYear,200);
 
 /* nudge everything by a few pixels now and then, so a screen left on all night doesn't wear unevenly */
 let step=0;setInterval(()=>{const a=++step*2.4;$('#stage').style.transform=`translate(${(Math.cos(a)*.35).toFixed(2)}vw,${(Math.sin(a)*.5).toFixed(2)}vh)`},90000);

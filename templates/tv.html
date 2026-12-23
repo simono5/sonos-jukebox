@@ -50,7 +50,7 @@ h2{font-size:3vh;letter-spacing:-.02em;margin:0;font-weight:850}
 .float{position:fixed;bottom:-9vh;font-size:7vh;z-index:5;pointer-events:none;animation:fl 5s ease-out forwards}
 @keyframes fl{0%{transform:translate3d(0,0,0) scale(.6);opacity:0}10%{opacity:1}70%{opacity:1}100%{transform:translate3d(var(--dx),-88vh,0) scale(1.15) rotate(var(--r));opacity:0}}
 #count{position:fixed;top:0;left:0;right:0;bottom:0;z-index:6;display:none;align-items:center;justify-content:center;flex-direction:column;text-align:center;font-weight:900;color:#fff;pointer-events:none}
-#count.small{bottom:auto;top:5.5vh;left:auto;right:4.5vw;font-size:4.4vh;color:var(--gold)}body.counting .tgreet span{visibility:hidden}#count.big{background:rgba(5,6,16,.82);font-size:44vh;line-height:1;font-variant-numeric:tabular-nums}#count.done{background:rgba(5,6,16,.6);font-size:13vh;color:var(--gold)}
+#count.small{bottom:auto;top:5.5vh;left:auto;right:4.5vw;font-size:4.4vh;color:var(--gold)}body.counting .tgreet span{visibility:hidden}#count.big{background:rgba(5,6,16,.82);font-size:44vh;line-height:1;font-variant-numeric:tabular-nums}#count.done{text-shadow:0 .4vh 3vh #000,0 0 1vh #000;font-size:13vh;color:var(--gold)}
 </style></head><body class=tv>
 <canvas class=back id=bg width=96 height=54></canvas><canvas class=back id=bg2 width=96 height=54></canvas><div class=shade></div>
 <div class=stage id=stage>
@@ -68,5 +68,6 @@ h2{font-size:3vh;letter-spacing:-.02em;margin:0;font-weight:850}
 <script src="{{ asset('themes.js') }}"></script>
 <script src="{{ asset('bubble.js') }}"></script>
 <script>Theme.apply({{ theme|tojson }})</script>
+<script src="{{ asset('newyear.js') }}"></script>
 <script src="{{ asset('tv.js') }}"></script>
 </body></html>

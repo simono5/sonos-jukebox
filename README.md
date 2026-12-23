@@ -35,7 +35,7 @@ It runs on your own Unraid server, NAS, Raspberry Pi or Windows PC, using Spotif
 
 **Seasonal looks**
 
-Christmas, New Year, Valentine's Day, Pancake Day, St Patrick's Day, Easter, bank holidays, Halloween, Bonfire Night and birthdays, each with its own characters, colours and decorations. **Automatic** follows the UK calendar, or choose one yourself and add your own greeting. On New Year's Eve the TV counts down to midnight, with fireworks.
+Christmas, New Year, Valentine's Day, Pancake Day, St Patrick's Day, Easter, bank holidays, Halloween, Bonfire Night and birthdays, each with its own characters, colours and decorations. **Automatic** follows the UK calendar, or choose one yourself and add your own greeting. On New Year's Eve the TV gets a digital clock, counts down from ten, and at midnight the clock blows up into a minute of fireworks. **Rehearse midnight** on the admin page shows you what happens.
 
 ![Six of the seasonal looks on the TV screen](docs/looks.jpg)
 
