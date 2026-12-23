@@ -80,7 +80,7 @@ import party
 import sonos_ctl as sonos
 from jukebox_log import clean, log
 
-VERSION = "1.10"
+VERSION = "1.10.1"
 
 DATA_DIR = os.environ.get("DATA_DIR", "/data")
 PORT = int(os.environ.get("PORT", 8185))
@@ -2136,7 +2136,7 @@ def admin_control():
                 return jsonify(ok=True, now=party_state(None)["now"])
             if uri.startswith("x-sonos-htastream:"):
                 # no party on: the TV input can't be paused or skipped
-                return jsonify(error=f"{CFG['room_name']} is playing the TV. Start the party to switch it to music."), 409
+                return jsonify(error=f"{CFG['room_name']} is playing the TV. Press Start from the playlist to switch it to music."), 409
         if body.get("action") == "play" and party_on() and sonos.now_playing(ip)["state"] == "STOPPED":
             # the queue ran out: carry on after the last song that played, not from the top
             size = sonos.queue(ip)["size"]

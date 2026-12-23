@@ -88,7 +88,7 @@ Open `http://YOUR-SERVER-IP:8185/admin`, then:
 2. **Create a Spotify app** by following the steps on the page. Use the redirect URI `http://127.0.0.1:8888/callback`, tick **Web API**, and paste in the Client ID and Client secret.
 3. **Log in to Spotify.** Afterwards your browser lands on a page that "can't be reached". That's expected: copy that page's address and paste it into the admin page.
 4. **Pick a playlist**, or create one. It can be empty.
-5. **Find your speakers**, choose the party room and press **🎉 Start the party**. This replaces that room's queue.
+5. **Find your speakers**, choose the party room and press **🎉 Start from the playlist**. This replaces that room's queue.
 6. **Open `/tv`** on a TV or laptop, and let guests scan the QR code.
 
 For several rooms, group them in the Sonos app first, then choose any speaker in the group.

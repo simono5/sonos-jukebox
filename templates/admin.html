@@ -14,6 +14,7 @@
 .looks input{position:absolute;opacity:0;width:1px;height:1px;min-height:0}.looks label:has(input:checked){border-color:var(--accent);background:rgba(30,215,96,.13)}.looks label:has(input:focus-visible){outline:2px solid var(--accent);outline-offset:2px}
 .looks .p{height:52px;display:flex;justify-content:center;align-items:center;gap:2px;font-size:34px}.looks svg{width:46px;height:46px}.looks a{display:block;font-weight:500;font-size:.8rem;margin-top:4px}
 .fold{background:var(--card);border:1px solid var(--line);border-radius:var(--r);margin-bottom:12px}.fold>summary{display:flex;align-items:center;gap:12px;cursor:pointer;padding:16px 18px;font-weight:750;list-style:none}.fold>summary::-webkit-details-marker{display:none}.fold>summary::after{content:"";width:9px;height:9px;border:solid var(--muted);border-width:0 2px 2px 0;transform:rotate(45deg) translateY(-3px);margin-left:auto;flex:none;transition:transform .2s}.fold[open]>summary::after{transform:rotate(-135deg)}.fold>summary{white-space:nowrap}.fold>summary small{font-weight:550;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fold>div{padding:0 18px 18px}.fold>div>:first-child{margin-top:0}
+.starts{flex-direction:column;gap:16px}.starts form{display:block}.starts button{width:100%;min-height:50px}.starts .sub{margin:7px 2px 0;font-size:.9rem}
 .newparty{margin-top:16px;border-top:1px solid var(--line);padding-top:4px}.newparty summary{cursor:pointer;font-weight:750;padding:12px 0}.newparty .sub b{color:var(--text)}
 .two{display:grid;gap:0 14px}@media (min-width:480px){.two{grid-template-columns:1fr 1fr;align-items:end}}
 ol{padding-left:20px;margin:0 0 6px}ol li{margin-bottom:8px}.save{margin-top:16px}
@@ -82,10 +83,10 @@ ol{padding-left:20px;margin:0 0 6px}ol li{margin-bottom:8px}.save{margin-top:16p
     <div class=hostrow><button class="ghost rnd" aria-label="Previous song" data-icon=prev onclick="ctl('previous')"></button><button class="rnd big" id=pp aria-label="Play or pause" onclick="ctl(window._playing?'pause':'play')"></button><button class="ghost rnd" aria-label="Next song" data-icon=next onclick="ctl('next')"></button></div>
     <div class=volrow><span data-icon=vol></span><input type=range id=vol min=0 max=100 aria-label=Volume oninput="$('#volv').textContent=this.value;fill(this)" onchange="ctl('volume',this.value)"><span id=volv></span></div>
   </div>
-  <div class=btns style="margin-top:18px">
+  <div class="btns{{ '' if party else ' starts' }}" style="margin-top:18px">
     {% if not party %}
-    <form method=post action="/admin/party/start" onsubmit='return confirm({{ ("This replaces whatever is queued on " ~ cfg.room_name ~ " with the “" ~ cfg.playlist_name ~ "” playlist and starts playing. Go?")|tojson }})'><button>🎉 Start the party</button></form>
-    <form method=post action="/admin/party/resume"><button class=ghost>Party mode only (keep the current queue)</button></form>
+    <form method=post action="/admin/party/start" onsubmit='return confirm({{ ("This replaces whatever is queued on " ~ cfg.room_name ~ " with the “" ~ cfg.playlist_name ~ "” playlist and starts playing. Go?")|tojson }})'><button>🎉 Start from the playlist</button><p class=sub>Clears what's queued in {{ cfg.room_name }} and plays “{{ cfg.playlist_name }}” from the top. Best for the start of the night.</p></form>
+    <form method=post action="/admin/party/resume"><button class=ghost>↪ Carry on with what's queued</button><p class=sub>Keeps the songs already lined up in {{ cfg.room_name }}, and new ones join the end. If the music has stopped, press play above. Best if you stopped partway through.</p></form>
     {% else %}
     <form method=post action="/admin/party/start" onsubmit='return confirm({{ ("Restart from the top of the playlist? This replaces the " ~ cfg.room_name ~ " queue.")|tojson }})'><button class="ghost small">↻ Restart from the playlist</button></form>
     <form method=post action="/admin/party/stop" onsubmit="return confirm('Stop party mode? The music carries on, but new songs won\'t go to the speaker.')"><button class="danger small">Stop party mode</button></form>
